@@ -84,19 +84,13 @@ To develop locally with the `.NET 10` SDK while keeping PostgreSQL and ActiveMQ 
 
 ```bash
 # 1. Start only the infrastructure containers
-docker compose up -d postgres artemis
+doppler run -- docker compose up -d postgres artemis
 
-# 2. Configure local secrets with dotnet user-secrets (never commit secrets)
-dotnet user-secrets --project src/MiniBank.Api init
-dotnet user-secrets --project src/MiniBank.Api set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=minibank;Username=minibank;Password=minibank_dev_pw"
-dotnet user-secrets --project src/MiniBank.Api set "Artemis:Password" "artemis_dev_pw"
-dotnet user-secrets --project src/MiniBank.Api set "Jwt:SigningKey" "your-local-dev-signing-key-at-least-32-chars"
-dotnet user-secrets --project src/MiniBank.Api set "DemoUsers:CustomerPassword" "CustomerPass123!"
-dotnet user-secrets --project src/MiniBank.Api set "DemoUsers:AdminPassword" "AdminPass123!"
-
-# 3. Run the API locally
-dotnet run --project src/MiniBank.Api
+# 2. Run the API locally with Doppler injecting all dev secrets (project: dde, config: dev)
+doppler run -- dotnet run --project src/MiniBank.Api
 ```
+
+*(Alternatively, without Doppler, configure secrets via `dotnet user-secrets` or a gitignored `.env` based on [.env.example](.env.example).)*
 
 ### Running Tests, Coverage & Security Scans
 

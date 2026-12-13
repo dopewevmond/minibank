@@ -30,43 +30,25 @@ defaults:
 
 jobs:
   terraform:
-    name: Terraform Plan (Neon + GCP + Cloudflare)
+    name: Terraform Plan (Neon + GCP + Cloudflare via Doppler)
     runs-on: ubuntu-latest
 
     env:
-      # Neon Object Storage (S3-compatible remote state backend)
-      AWS_ACCESS_KEY_ID: ${{ secrets.NEON_STORAGE_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.NEON_STORAGE_SECRET_ACCESS_KEY }}
-
-      # Provider credentials
-      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-
-      # Terraform input variables
-      TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
-      TF_VAR_gcp_region: ${{ vars.GCP_REGION || 'us-east1' }}
-      TF_VAR_neon_region_id: ${{ vars.NEON_REGION_ID || 'aws-us-east-1' }}
-      TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
-      TF_VAR_domain_name: ${{ vars.DOMAIN_NAME }}
-      TF_VAR_api_subdomain: ${{ vars.API_SUBDOMAIN || 'minibank' }}
-      TF_VAR_minibank_image: ${{ vars.MINIBANK_IMAGE || format('ghcr.io/{0}/minibank-api:latest', github.repository) }}
-      TF_VAR_demo_customer_password: ${{ secrets.DEMO_CUSTOMER_PASSWORD }}
-      TF_VAR_demo_admin_password: ${{ secrets.DEMO_ADMIN_PASSWORD }}
+      # Single Doppler Service Token scoped to project `dde`, config `prd`
+      DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - name: Install Doppler CLI
+        uses: dopplerhq/cli-action@v3
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "1.11.x"
+          terraform_wrapper: false
 
       - name: Terraform Format Check
         id: fmt
@@ -75,24 +57,22 @@ jobs:
 
       - name: Terraform Init (Neon Object Storage Backend)
         id: init
-        env:
-          NEON_STATE_BUCKET: ${{ vars.NEON_STATE_BUCKET }}
-          NEON_STATE_REGION: ${{ vars.NEON_STATE_REGION }}
-          NEON_STATE_ENDPOINT: ${{ secrets.NEON_STATE_ENDPOINT }}
         run: |
-          cat <<EOF > ci-backend.hcl
-          bucket = "${NEON_STATE_BUCKET}"
-          region = "${NEON_STATE_REGION}"
-          endpoints = {
-            s3 = "${NEON_STATE_ENDPOINT}"
-          }
-          EOF
-          terraform init -input=false -backend-config=ci-backend.hcl
-          rm -f ci-backend.hcl
+          doppler run -- bash -euo pipefail -c '
+            cat <<EOF > ci-backend.hcl
+            bucket = "${NEON_STATE_BUCKET}"
+            region = "${NEON_STATE_REGION}"
+            endpoints = {
+              s3 = "${NEON_STATE_ENDPOINT}"
+            }
+            EOF
+            terraform init -input=false -backend-config=ci-backend.hcl
+            rm -f ci-backend.hcl
+          '
 
       - name: Terraform Validate
         id: validate
-        run: terraform validate -no-color
+        run: doppler run -- terraform validate -no-color
 
       - name: Trivy IaC Security Scan
         id: trivy
@@ -105,19 +85,34 @@ jobs:
 
       - name: Terraform Plan
         id: plan
-        run: terraform plan -no-color -input=false -out=tfplan
         continue-on-error: true
+        run: |
+          doppler run -- bash -euo pipefail -c '
+            export TF_VAR_gcp_project_id="$GCP_PROJECT_ID"
+            export TF_VAR_gcp_region="${GCP_REGION:-us-east1}"
+            export TF_VAR_neon_region_id="${NEON_REGION_ID:-aws-us-east-1}"
+            export TF_VAR_cloudflare_account_id="$CLOUDFLARE_ACCOUNT_ID"
+            export TF_VAR_cloudflare_zone_id="$CLOUDFLARE_ZONE_ID"
+            export TF_VAR_domain_name="$DOMAIN_NAME"
+            export TF_VAR_api_subdomain="${API_SUBDOMAIN:-minibank}"
+            export TF_VAR_minibank_image="${MINIBANK_IMAGE:-ghcr.io/${GITHUB_REPOSITORY}/minibank-api:latest}"
+            export TF_VAR_demo_customer_password="$DEMO_CUSTOMER_PASSWORD"
+            export TF_VAR_demo_admin_password="$DEMO_ADMIN_PASSWORD"
+            terraform plan -no-color -input=false -out=tfplan 2>&1 | tee plan_output.txt
+          '
 
       - name: Post Terraform Plan to Pull Request
         if: github.event_name == 'pull_request'
         uses: actions/github-script@v7
-        env:
-          PLAN_STDOUT: ${{ steps.plan.outputs.stdout }}
-          PLAN_STDERR: ${{ steps.plan.outputs.stderr }}
         with:
           script: |
+            const fs = require('fs');
             const marker = '<!-- minibank-terraform-plan -->';
-            const rawPlan = process.env.PLAN_STDOUT || process.env.PLAN_STDERR || 'No plan output.';
+            const planFile = 'infra/terraform/plan_output.txt';
+            const rawPlan = fs.existsSync(planFile)
+              ? fs.readFileSync(planFile, 'utf8')
+              : 'Terraform plan did not produce output (check init/validate logs).';
+
             const maxChars = 60000;
             const planOutput = rawPlan.length > maxChars
               ? rawPlan.slice(0, maxChars) + '\n... (output truncated)'
@@ -176,4 +171,4 @@ jobs:
 
       - name: Terraform Apply (Manual Workflow Dispatch Only)
         if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
-        run: terraform apply -auto-approve -input=false tfplan
+        run: doppler run -- terraform apply -auto-approve -input=false tfplan

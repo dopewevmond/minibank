@@ -75,16 +75,22 @@ docker compose exec artemis /var/lib/artemis-instance/bin/artemis queue stat --u
 
 Infrastructure is defined in [infra/terraform/](../infra/terraform/) (Neon PostgreSQL 16 + GCP Always Free `e2-micro` running `artemis`, `api`, and `cloudflared` via [docker-compose.prod.yml](../docker-compose.prod.yml) + Cloudflare Zero Trust Tunnel & DNS).
 
-### Remote State in Neon Object Storage
-Terraform stores its state (`minibank/terraform.tfstate`) and S3 lockfile in **Neon Object Storage** (S3-compatible):
-1. Create a small bootstrap Neon project/bucket (e.g., `tfstate`) in Neon Console → **Object Storage** and generate a scoped storage credential (`storage:read`, `storage:write`).
-2. Copy `infra/terraform/backend.hcl.example` → `backend.hcl` and `terraform.tfvars.example` → `terraform.tfvars` (both gitignored).
-3. Export `AWS_ACCESS_KEY_ID` (`nak_live_...`), `AWS_SECRET_ACCESS_KEY`, `NEON_API_KEY`, and `CLOUDFLARE_API_TOKEN`, then run:
+### Remote State in Neon Object Storage & Secrets via Doppler
+Secrets for local dev (`dde / dev`) and production Terraform (`dde / prd`) are managed in **Doppler** (project `dde`, configured in [doppler.yaml](../doppler.yaml)):
+1. Create a small bootstrap Neon project/bucket (e.g., `tfstate`) in Neon Console → **Object Storage** and generate a scoped credential (`storage:read`, `storage:write`).
+2. Populate the `prd` config in Doppler project `dde` with your Neon, GCP (`GOOGLE_CREDENTIALS`), Cloudflare, and demo user secrets.
+3. Add a single GitHub Actions secret `DOPPLER_TOKEN` (a Doppler Service Token scoped to `dde / prd`).
+4. To run Terraform locally with Doppler:
    ```bash
    cd infra/terraform
-   terraform init -backend-config=backend.hcl
-   terraform plan
-   terraform apply
+   doppler run --config prd -- bash -euo pipefail -c '
+     cat <<EOF > backend.hcl
+     bucket = "${NEON_STATE_BUCKET}"
+     region = "${NEON_STATE_REGION}"
+     endpoints = { s3 = "${NEON_STATE_ENDPOINT}" }
+     EOF
+     terraform init -backend-config=backend.hcl
+   '
    ```
 
 ### Accessing the Deployed VM & Private Artemis Console
