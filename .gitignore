@@ -21,6 +21,7 @@ appsettings.Development.Local.json
 
 # Local development decision log
 decisions.log
+.local/
 
 # OS files
 .DS_Store
