@@ -175,5 +175,4 @@ npx newman run postman/MiniBank.postman_collection.json -e postman/MiniBank.Loca
 - **Business Rules**: `INVALID_AMOUNT`, `ACCOUNT_NOT_ACTIVE`, `SAME_ACCOUNT`, `CURRENCY_MISMATCH`, `INSUFFICIENT_FUNDS`, and `DAILY_LIMIT_EXCEEDED` (5,000.00/day UTC outgoing cap).
 - **Concurrency & Deadlock Prevention**: `TransferProcessor` locks source and target rows using parameterized `SELECT ... FOR UPDATE` in deterministic ascending UUID order; accounts also carry an EF Core `version` concurrency token.
 - **Data Protection**: Account numbers are masked as `******0002` in logs and audit event payloads; tokens, passwords, and raw request bodies are never logged (enforced by [.semgrep/banking-rules.yml](.semgrep/banking-rules.yml)).
-- **Operations**: See [docs/RUNBOOK.md](docs/RUNBOOK.md) for DLQ inspection and stuck-transfer replay procedures.
-- **Cloud Deployment (Terraform)**: See [docs/DEPLOY_GCP_NEON.md](docs/DEPLOY_GCP_NEON.md) to provision Neon PostgreSQL 16 + GCP Always Free `e2-micro` + Cloudflare Tunnel with zero open public inbound ports.
+- **Operations & Cloud Deployment**: See [docs/RUNBOOK.md](docs/RUNBOOK.md) for DLQ inspection, stuck-transfer replay, and Terraform deployment (Neon PostgreSQL 16 + Neon Object Storage state + GCP `e2-micro` + Cloudflare Tunnel).

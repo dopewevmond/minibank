@@ -68,3 +68,34 @@ docker compose exec artemis /var/lib/artemis-instance/bin/artemis queue stat --u
 1. Poll `GET /api/v1/transfers/{reference}` and confirm `status` transitions from `PENDING` to `COMPLETED` (or `FAILED` if a business rule now fails).
 2. Confirm an `audit_events` row exists for the transfer's `id` and `correlation_id`.
 3. Confirm `DLQ` message count returns to `0`.
+
+---
+
+## 5. Cloud Deployment & Terraform State (Neon + GCP + Cloudflare)
+
+Infrastructure is defined in [infra/terraform/](../infra/terraform/) (Neon PostgreSQL 16 + GCP Always Free `e2-micro` running `artemis`, `api`, and `cloudflared` via [docker-compose.prod.yml](../docker-compose.prod.yml) + Cloudflare Zero Trust Tunnel & DNS).
+
+### Remote State in Neon Object Storage
+Terraform stores its state (`minibank/terraform.tfstate`) and S3 lockfile in **Neon Object Storage** (S3-compatible):
+1. Create a small bootstrap Neon project/bucket (e.g., `tfstate`) in Neon Console → **Object Storage** and generate a scoped storage credential (`storage:read`, `storage:write`).
+2. Copy `infra/terraform/backend.hcl.example` → `backend.hcl` and `terraform.tfvars.example` → `terraform.tfvars` (both gitignored).
+3. Export `AWS_ACCESS_KEY_ID` (`nak_live_...`), `AWS_SECRET_ACCESS_KEY`, `NEON_API_KEY`, and `CLOUDFLARE_API_TOKEN`, then run:
+   ```bash
+   cd infra/terraform
+   terraform init -backend-config=backend.hcl
+   terraform plan
+   terraform apply
+   ```
+
+### Accessing the Deployed VM & Private Artemis Console
+No public inbound ports are opened on GCP. Use Google IAP SSH (exact commands printed by `terraform output`):
+```bash
+# Tail API JSON logs
+$(terraform output -raw iap_ssh_command) -- "sudo docker compose -f /opt/minibank/docker-compose.prod.yml logs -f api"
+
+# Tunnel Artemis console to http://localhost:8161/console
+$(terraform output -raw artemis_console_tunnel_command)
+```
+
+### Pull Request Plans
+Opening a PR touching `infra/terraform/**`, `docker-compose.prod.yml`, or `artemis/broker.xml` automatically runs [.github/workflows/terraform.yml](../.github/workflows/terraform.yml) (`fmt`, `init`, `validate`, Trivy IaC scan, `terraform plan`) and posts a sticky plan summary comment on the PR. Applies run manually via **Actions → Terraform Plan & Security Check → Run workflow (`apply`)**.

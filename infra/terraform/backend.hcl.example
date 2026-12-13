@@ -1,0 +1,10 @@
+# Copy to backend.hcl (gitignored) and fill in your Neon Object Storage values.
+# Find these in Neon Console -> Project -> Connect -> Storage (or `neon env pull --service object-storage`).
+# Export AWS_ACCESS_KEY_ID (nak_live_...) and AWS_SECRET_ACCESS_KEY in your shell before running `terraform init`.
+
+bucket = "tfstate"
+region = "us-east-1"
+
+endpoints = {
+  s3 = "https://<BRANCH_ID>.storage.<CELL>.<REGION>.aws.neon.tech"
+}

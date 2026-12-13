@@ -1,0 +1,179 @@
+name: Terraform Plan & Security Check
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "infra/terraform/**"
+      - "docker-compose.prod.yml"
+      - "artemis/broker.xml"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Terraform action to run"
+        required: true
+        default: "plan"
+        type: choice
+        options:
+          - plan
+          - apply
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+defaults:
+  run:
+    working-directory: infra/terraform
+
+jobs:
+  terraform:
+    name: Terraform Plan (Neon + GCP + Cloudflare)
+    runs-on: ubuntu-latest
+
+    env:
+      # Neon Object Storage (S3-compatible remote state backend)
+      AWS_ACCESS_KEY_ID: ${{ secrets.NEON_STORAGE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.NEON_STORAGE_SECRET_ACCESS_KEY }}
+
+      # Provider credentials
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      # Terraform input variables
+      TF_VAR_gcp_project_id: ${{ vars.GCP_PROJECT_ID }}
+      TF_VAR_gcp_region: ${{ vars.GCP_REGION || 'us-east1' }}
+      TF_VAR_neon_region_id: ${{ vars.NEON_REGION_ID || 'aws-us-east-1' }}
+      TF_VAR_cloudflare_account_id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      TF_VAR_cloudflare_zone_id: ${{ secrets.CLOUDFLARE_ZONE_ID }}
+      TF_VAR_domain_name: ${{ vars.DOMAIN_NAME }}
+      TF_VAR_api_subdomain: ${{ vars.API_SUBDOMAIN || 'minibank' }}
+      TF_VAR_minibank_image: ${{ vars.MINIBANK_IMAGE || format('ghcr.io/{0}/minibank-api:latest', github.repository) }}
+      TF_VAR_demo_customer_password: ${{ secrets.DEMO_CUSTOMER_PASSWORD }}
+      TF_VAR_demo_admin_password: ${{ secrets.DEMO_ADMIN_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.11.x"
+
+      - name: Terraform Format Check
+        id: fmt
+        run: terraform fmt -check -recursive
+        continue-on-error: true
+
+      - name: Terraform Init (Neon Object Storage Backend)
+        id: init
+        env:
+          NEON_STATE_BUCKET: ${{ vars.NEON_STATE_BUCKET }}
+          NEON_STATE_REGION: ${{ vars.NEON_STATE_REGION }}
+          NEON_STATE_ENDPOINT: ${{ secrets.NEON_STATE_ENDPOINT }}
+        run: |
+          cat <<EOF > ci-backend.hcl
+          bucket = "${NEON_STATE_BUCKET}"
+          region = "${NEON_STATE_REGION}"
+          endpoints = {
+            s3 = "${NEON_STATE_ENDPOINT}"
+          }
+          EOF
+          terraform init -input=false -backend-config=ci-backend.hcl
+          rm -f ci-backend.hcl
+
+      - name: Terraform Validate
+        id: validate
+        run: terraform validate -no-color
+
+      - name: Trivy IaC Security Scan
+        id: trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: config
+          scan-ref: infra/terraform
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+      - name: Terraform Plan
+        id: plan
+        run: terraform plan -no-color -input=false -out=tfplan
+        continue-on-error: true
+
+      - name: Post Terraform Plan to Pull Request
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        env:
+          PLAN_STDOUT: ${{ steps.plan.outputs.stdout }}
+          PLAN_STDERR: ${{ steps.plan.outputs.stderr }}
+        with:
+          script: |
+            const marker = '<!-- minibank-terraform-plan -->';
+            const rawPlan = process.env.PLAN_STDOUT || process.env.PLAN_STDERR || 'No plan output.';
+            const maxChars = 60000;
+            const planOutput = rawPlan.length > maxChars
+              ? rawPlan.slice(0, maxChars) + '\n... (output truncated)'
+              : rawPlan;
+
+            const icon = (outcome) => outcome === 'success' ? '✅' : '❌';
+            const body = [
+              marker,
+              '### Terraform Plan Summary',
+              '',
+              `| Check | Status |`,
+              `| --- | --- |`,
+              `| Format (\`terraform fmt\`) | ${icon('${{ steps.fmt.outcome }}')} \`${{ steps.fmt.outcome }}\` |`,
+              `| Init (Neon Object Storage) | ${icon('${{ steps.init.outcome }}')} \`${{ steps.init.outcome }}\` |`,
+              `| Validate | ${icon('${{ steps.validate.outcome }}')} \`${{ steps.validate.outcome }}\` |`,
+              `| Trivy IaC Scan | ${icon('${{ steps.trivy.outcome }}')} \`${{ steps.trivy.outcome }}\` |`,
+              `| Plan | ${icon('${{ steps.plan.outcome }}')} \`${{ steps.plan.outcome }}\` |`,
+              '',
+              '<details><summary>Show Terraform Plan Output</summary>',
+              '',
+              '```hcl',
+              planOutput,
+              '```',
+              '',
+              '</details>',
+              '',
+              `*Triggered by @${context.actor} on commit \`${context.sha.slice(0, 7)}\`*`
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            const existing = comments.find((c) => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Fail if Format or Plan Failed
+        if: steps.fmt.outcome != 'success' || steps.plan.outcome != 'success'
+        run: exit 1
+
+      - name: Terraform Apply (Manual Workflow Dispatch Only)
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
+        run: terraform apply -auto-approve -input=false tfplan

@@ -1,5 +1,17 @@
 terraform {
-  required_version = ">= 1.6.0"
+  required_version = ">= 1.10.0"
+
+  # Remote state stored in Neon Object Storage (S3-compatible, branch-aware, native S3 lockfile).
+  # Supply bucket, region, and endpoints.s3 via -backend-config=backend.hcl or CI env vars.
+  backend "s3" {
+    key                         = "minibank/terraform.tfstate"
+    use_path_style              = true
+    use_lockfile                = true
+    skip_credentials_validation = true
+    skip_region_validation      = true
+    skip_requesting_account_id  = true
+    skip_metadata_api_check     = true
+  }
 
   required_providers {
     google = {
