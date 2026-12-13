@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
 namespace MiniBank.Api.Security;
@@ -8,22 +9,27 @@ public static class SecurityServiceCollectionExtensions
 {
     public static IServiceCollection AddMiniBankSecurity(this IServiceCollection services, IConfiguration configuration)
     {
-        services.Configure<JwtOptions>(configuration.GetSection(JwtOptions.SectionName));
-        services.Configure<DemoUserOptions>(configuration.GetSection(DemoUserOptions.SectionName));
+        services
+            .AddOptions<JwtOptions>()
+            .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .Validate(
+                o => Encoding.UTF8.GetByteCount(o.SigningKey) >= 32,
+                "Jwt:SigningKey must be configured via environment variables or user-secrets and be at least 32 characters.")
+            .ValidateOnStart();
 
-        var jwtOptions = configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>() ?? new JwtOptions();
-        var keyBytes = Encoding.UTF8.GetBytes(jwtOptions.SigningKey);
-        if (keyBytes.Length < 32)
-        {
-            throw new InvalidOperationException(
-                "Jwt:SigningKey must be configured via environment variables or user-secrets and be at least 32 characters.");
-        }
+        services.Configure<DemoUserOptions>(configuration.GetSection(DemoUserOptions.SectionName));
 
         services
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
+            .AddJwtBearer();
+
+        services
+            .AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<IOptions<JwtOptions>>((bearerOptions, jwtOptionsAccessor) =>
             {
-                options.TokenValidationParameters = new TokenValidationParameters
+                var jwtOptions = jwtOptionsAccessor.Value;
+                var keyBytes = Encoding.UTF8.GetBytes(jwtOptions.SigningKey);
+                bearerOptions.TokenValidationParameters = new TokenValidationParameters
                 {
                     ValidateIssuer = true,
                     ValidateAudience = true,

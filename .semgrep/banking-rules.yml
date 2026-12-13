@@ -11,10 +11,32 @@ rules:
           - pattern: float $NAME;
           - pattern: double? $NAME;
           - pattern: float? $NAME;
-          - pattern: "public double $NAME { get; set; }"
-          - pattern: "public float $NAME { get; set; }"
-          - pattern: "public double $NAME { get; init; }"
-          - pattern: "public float $NAME { get; init; }"
+          - pattern: double $NAME = $VAL;
+          - pattern: float $NAME = $VAL;
+          - pattern: |
+              class $CLASS {
+                ...
+                public double $NAME { get; set; }
+                ...
+              }
+          - pattern: |
+              class $CLASS {
+                ...
+                public float $NAME { get; set; }
+                ...
+              }
+          - pattern: |
+              class $CLASS {
+                ...
+                public double $NAME { get; init; }
+                ...
+              }
+          - pattern: |
+              class $CLASS {
+                ...
+                public float $NAME { get; init; }
+                ...
+              }
       - metavariable-regex:
           metavariable: $NAME
           regex: (?i).*(amount|balance|limit|money|fee|credit|debit|total|price).*

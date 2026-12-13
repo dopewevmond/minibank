@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-minibank_dev_pw}
       POSTGRES_DB: ${POSTGRES_DB:-minibank}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -24,11 +24,11 @@ services:
       ARTEMIS_PASSWORD: ${ARTEMIS_PASSWORD:-artemis_dev_pw}
       ANONYMOUS_LOGIN: "false"
     ports:
-      - "5672:5672"
-      - "8161:8161"
+      - "${ARTEMIS_AMQP_PORT:-5672}:5672"
+      - "${ARTEMIS_CONSOLE_PORT:-8161}:8161"
     volumes:
       - ./artemis/broker.xml:/var/lib/artemis-instance/etc-override/broker.xml:ro
-      - artemis_data:/var/lib/artemis-instance/data
+      - artemis_data:/var/lib/artemis-instance
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 5672 && nc -z localhost 8161"]
       interval: 5s
@@ -46,7 +46,7 @@ services:
       artemis:
         condition: service_healthy
     ports:
-      - "8080:8080"
+      - "${API_PORT:-8080}:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-minibank};Username=${POSTGRES_USER:-minibank};Password=${POSTGRES_PASSWORD:-minibank_dev_pw}
