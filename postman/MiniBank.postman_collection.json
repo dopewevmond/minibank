@@ -1,0 +1,967 @@
+{
+  "info": {
+    "_postman_id": "a6d5c9f0-4a8e-4e9b-9c2a-100000000001",
+    "name": "MiniBank API v1",
+    "description": "End-to-end Postman collection for MiniBank API (.NET 10, PostgreSQL 16, ActiveMQ Artemis via Apache NMS).\n\nDesigned to be run request-by-request or top-to-bottom via Postman Collection Runner.\n\n**Setup:**\n1. Import this collection and either `MiniBank.Local` (http://localhost:5244) or `MiniBank.Docker` (http://localhost:8080) environment.\n2. Select the environment in the top-right dropdown.\n3. Run `02. Authentication` requests first (tokens are saved automatically to collection variables).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{customerToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (!pm.request.headers.has('X-Correlation-Id')) {",
+          "    pm.request.headers.add({ key: 'X-Correlation-Id', value: pm.variables.replaceIn('{{$guid}}') });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "customerToken", "value": "", "type": "string" },
+    { "key": "adminToken", "value": "", "type": "string" },
+    { "key": "demoCustomerId", "value": "11111111-1111-1111-1111-111111111111", "type": "string" },
+    { "key": "createdCustomerId", "value": "", "type": "string" },
+    { "key": "testSourceAccount", "value": "", "type": "string" },
+    { "key": "testTargetAccount", "value": "", "type": "string" },
+    { "key": "transferReference", "value": "", "type": "string" },
+    { "key": "lastIdempotencyKey", "value": "", "type": "string" },
+    { "key": "failedTransferReference", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "01. Health & Observability",
+      "description": "Liveness, readiness (PostgreSQL + ActiveMQ Artemis), OpenAPI document, and Prometheus metrics.",
+      "item": [
+        {
+          "name": "Health Live",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health/live"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Service is Healthy', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql('Healthy');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Health Ready (PostgreSQL + Artemis)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/health/ready"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('PostgreSQL and Artemis are Healthy', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.status).to.eql('Healthy');",
+                  "    pm.expect(body.checks.postgresql.status).to.eql('Healthy');",
+                  "    pm.expect(body.checks.artemis.status).to.eql('Healthy');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "OpenAPI v1 Specification",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/openapi/v1.json"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Valid OpenAPI document', () => {",
+                  "    const spec = pm.response.json();",
+                  "    pm.expect(spec).to.have.property('openapi');",
+                  "    pm.expect(spec).to.have.property('paths');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Prometheus Metrics",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/metrics"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns Prometheus text format', () => {",
+                  "    pm.expect(pm.response.text()).to.include('# TYPE');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02. Authentication",
+      "description": "Obtain JWT Bearer tokens for Customer and Admin demo users and verify 401 behavior.",
+      "item": [
+        {
+          "name": "Login as Customer",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"{{customerPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Received Customer Bearer token', () => {",
+                  "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.tokenType).to.eql('Bearer');",
+                  "    pm.expect(data.role).to.eql('Customer');",
+                  "    pm.expect(data.customerId).to.be.a('string');",
+                  "});",
+                  "pm.collectionVariables.set('customerToken', data.accessToken);",
+                  "pm.collectionVariables.set('demoCustomerId', data.customerId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login as Admin",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "const data = pm.response.json();",
+                  "pm.test('Received Admin Bearer token', () => {",
+                  "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
+                  "    pm.expect(data.role).to.eql('Admin');",
+                  "});",
+                  "pm.collectionVariables.set('adminToken', data.accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login Invalid Credentials (401)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{customerEmail}}\",\n  \"password\": \"WrongPassword!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 401 Unauthorized', () => pm.response.to.have.status(401));",
+                  "pm.test('Returns RFC 7807 ProblemDetails with INVALID_CREDENTIALS', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.errorCode).to.eql('INVALID_CREDENTIALS');",
+                  "    pm.expect(body.correlationId).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03. Customers",
+      "description": "Customer onboarding, profile retrieval, and ownership authorization checks.",
+      "item": [
+        {
+          "name": "Create Customer (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Kwame Boateng\",\n  \"email\": \"kwame.{{$timestamp}}@minibank.local\",\n  \"phone\": \"+233201234567\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/customers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json();",
+                  "pm.test('Customer created with UUID', () => {",
+                  "    pm.expect(data.id).to.be.a('string');",
+                  "    pm.expect(data.fullName).to.eql('Kwame Boateng');",
+                  "});",
+                  "pm.collectionVariables.set('createdCustomerId', data.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Own Customer Profile & Accounts (Customer)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/customers/{{demoCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns customer with accounts array', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.id).to.eql(pm.collectionVariables.get('demoCustomerId'));",
+                  "    pm.expect(data.accounts).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Customer Reads Another Customer Profile (403 Forbidden)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/customers/{{createdCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403 Forbidden', () => pm.response.to.have.status(403));",
+                  "pm.test('Returns FORBIDDEN errorCode', () => {",
+                  "    pm.expect(pm.response.json().errorCode).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04. Accounts, Deposits & Withdrawals",
+      "description": "Account opening, synchronous deposits/withdrawals, overdraft protection, and paged transaction history.",
+      "item": [
+        {
+          "name": "Open Source Account (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{createdCustomerId}}\",\n  \"currency\": \"GHS\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json();",
+                  "pm.test('Account has 10-digit number and ACTIVE status', () => {",
+                  "    pm.expect(data.accountNumber).to.match(/^\\d{10}$/);",
+                  "    pm.expect(data.status).to.eql('ACTIVE');",
+                  "    pm.expect(data.balance).to.eql(0);",
+                  "});",
+                  "pm.collectionVariables.set('testSourceAccount', data.accountNumber);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Open Target Account (Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{createdCustomerId}}\",\n  \"currency\": \"GHS\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "const data = pm.response.json();",
+                  "pm.collectionVariables.set('testTargetAccount', data.accountNumber);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit Funds (Synchronous)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"1000.00\",\n  \"narration\": \"Initial cash deposit\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testSourceAccount}}/deposits"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Deposit completed synchronously', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.type).to.eql('DEPOSIT');",
+                  "    pm.expect(data.status).to.eql('COMPLETED');",
+                  "    pm.expect(data.amount).to.eql(1000);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Withdraw Funds (Synchronous)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"150.00\",\n  \"narration\": \"ATM withdrawal\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testSourceAccount}}/withdrawals"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Withdrawal completed', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.type).to.eql('WITHDRAWAL');",
+                  "    pm.expect(data.status).to.eql('COMPLETED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Withdraw Overdraft Attempt (422 INSUFFICIENT_FUNDS)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"9999.00\",\n  \"narration\": \"Overdraft test\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testSourceAccount}}/withdrawals"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Entity', () => pm.response.to.have.status(422));",
+                  "pm.test('Error code is INSUFFICIENT_FUNDS', () => {",
+                  "    pm.expect(pm.response.json().errorCode).to.eql('INSUFFICIENT_FUNDS');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Account Balance & Status",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{testSourceAccount}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Balance reflects deposit minus withdrawal (850.00)', () => {",
+                  "    pm.expect(pm.response.json().balance).to.eql(850);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Paged Transaction History (Newest First)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/accounts/{{testSourceAccount}}/transactions?page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "accounts", "{{testSourceAccount}}", "transactions"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('History returns newest transaction first', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.totalElements).to.be.at.least(2);",
+                  "    pm.expect(body.items[0].type).to.eql('WITHDRAWAL');",
+                  "    pm.expect(body.items[1].type).to.eql('DEPOSIT');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05. Async Transfers & Idempotency",
+      "description": "Asynchronous transfers queued via Apache NMS on ActiveMQ Artemis, idempotency replay, status polling, and validation checks.",
+      "item": [
+        {
+          "name": "Request Async Transfer (202 Accepted)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{lastIdempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccount\": \"{{testSourceAccount}}\",\n  \"targetAccount\": \"{{testTargetAccount}}\",\n  \"amount\": \"250.00\",\n  \"currency\": \"GHS\",\n  \"narration\": \"Rent\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/transfers"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const key = pm.variables.replaceIn('{{$guid}}');",
+                  "pm.collectionVariables.set('lastIdempotencyKey', key);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
+                  "const data = pm.response.json();",
+                  "pm.test('Transfer queued as PENDING with TRF reference', () => {",
+                  "    pm.expect(data.reference).to.match(/^TRF-/);",
+                  "    pm.expect(data.status).to.eql('PENDING');",
+                  "});",
+                  "pm.collectionVariables.set('transferReference', data.reference);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay Same Idempotency-Key (Returns Original Transfer)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{lastIdempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccount\": \"{{testSourceAccount}}\",\n  \"targetAccount\": \"{{testTargetAccount}}\",\n  \"amount\": \"250.00\",\n  \"currency\": \"GHS\",\n  \"narration\": \"Rent\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/transfers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
+                  "pm.test('Returns identical reference without duplicating transfer', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.reference).to.eql(pm.collectionVariables.get('transferReference'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poll Transfer Status (COMPLETED)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/transfers/{{transferReference}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Brief wait so background TransferProcessor finishes before polling",
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Transfer settled to COMPLETED', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.reference).to.eql(pm.collectionVariables.get('transferReference'));",
+                  "    pm.expect(data.status).to.eql('COMPLETED');",
+                  "    pm.expect(data.processedAt).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Target Account Credited (250.00)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/accounts/{{testTargetAccount}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Target balance is 250.00', () => {",
+                  "    pm.expect(pm.response.json().balance).to.eql(250);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Request Transfer Exceeding Balance (Async FAILED)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccount\": \"{{testSourceAccount}}\",\n  \"targetAccount\": \"{{testTargetAccount}}\",\n  \"amount\": \"4900.00\",\n  \"currency\": \"GHS\",\n  \"narration\": \"Should fail async\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/transfers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
+                  "pm.collectionVariables.set('failedTransferReference', pm.response.json().reference);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Poll Failed Transfer Status (FAILED / INSUFFICIENT_FUNDS)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/transfers/{{failedTransferReference}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "setTimeout(() => {}, 1000);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Transfer marked FAILED with INSUFFICIENT_FUNDS', () => {",
+                  "    const data = pm.response.json();",
+                  "    pm.expect(data.status).to.eql('FAILED');",
+                  "    pm.expect(data.failureCode).to.eql('INSUFFICIENT_FUNDS');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Transfer Validation Error (400 ProblemDetails)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccount\": \"123\",\n  \"targetAccount\": \"{{testTargetAccount}}\",\n  \"amount\": \"10.123\",\n  \"currency\": \"GHS\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/transfers"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400 Bad Request', () => pm.response.to.have.status(400));",
+                  "pm.test('Returns RFC 7807 validation ProblemDetails', () => {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body.errorCode).to.eql('VALIDATION_ERROR');",
+                  "    pm.expect(body.errors).to.be.an('object');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06. Admin Controls & RBAC",
+      "description": "Verify AdminOnly policy enforcement and account freeze/close lifecycle rules.",
+      "item": [
+        {
+          "name": "Customer Attempts Freeze (403 Forbidden)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"FROZEN\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testTargetAccount}}/status"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Customer is blocked with 403 Forbidden', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin Freezes Account (200 OK)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"FROZEN\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testTargetAccount}}/status"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Account status is FROZEN', () => {",
+                  "    pm.expect(pm.response.json().status).to.eql('FROZEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deposit on Frozen Account (422 ACCOUNT_NOT_ACTIVE)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"25.00\",\n  \"narration\": \"Blocked deposit\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testTargetAccount}}/deposits"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Entity', () => pm.response.to.have.status(422));",
+                  "pm.test('Error code is ACCOUNT_NOT_ACTIVE', () => {",
+                  "    pm.expect(pm.response.json().errorCode).to.eql('ACCOUNT_NOT_ACTIVE');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin Closes Account (200 OK)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CLOSED\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testTargetAccount}}/status"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Account status is CLOSED', () => {",
+                  "    pm.expect(pm.response.json().status).to.eql('CLOSED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Admin Attempts Reopening Closed Account (422 INVALID_STATUS_TRANSITION)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{adminToken}}", "type": "string" }]
+            },
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACTIVE\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/accounts/{{testTargetAccount}}/status"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422 Unprocessable Entity', () => pm.response.to.have.status(422));",
+                  "pm.test('Error code is INVALID_STATUS_TRANSITION', () => {",
+                  "    pm.expect(pm.response.json().errorCode).to.eql('INVALID_STATUS_TRANSITION');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

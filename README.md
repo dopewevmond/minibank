@@ -154,6 +154,19 @@ curl -s http://localhost:8080/api/v1/transfers/<REFERENCE> \
   -H "Authorization: Bearer $TOKEN" | jq
 ```
 
+### Testing with Postman
+
+A ready-to-run Postman v2.1 collection and two environments are included in `postman/`:
+- `postman/MiniBank.postman_collection.json`
+- `postman/MiniBank.Local.postman_environment.json` (`http://localhost:5244` for local `dotnet run`)
+- `postman/MiniBank.Docker.postman_environment.json` (`http://localhost:8080` for Docker Compose)
+
+Import the collection + environment in Postman, select the environment, and click **Run collection** to execute all 27 requests with automated assertions, automatic JWT extraction, `X-Correlation-Id` headers, idempotency replay, async transfer polling, and RBAC checks. Or run via CLI with Newman:
+
+```bash
+npx newman run postman/MiniBank.postman_collection.json -e postman/MiniBank.Local.postman_environment.json
+```
+
 ---
 
 ## Banking Safeguards & Security
