@@ -1,0 +1,27 @@
+# .NET build artifacts
+bin/
+obj/
+out/
+TestResults/
+coverage/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Secrets and local environment
+.env
+.env.local
+.env.*.local
+appsettings.Development.Local.json
+
+# Local development decision log
+decisions.log
+
+# OS files
+.DS_Store
+Thumbs.db

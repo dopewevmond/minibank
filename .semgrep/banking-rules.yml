@@ -1,0 +1,100 @@
+rules:
+  - id: minibank-no-floating-point-money
+    languages: [csharp]
+    severity: ERROR
+    message: >
+      Never use float or double for monetary values ($NAME). Always use decimal
+      (mapped to NUMERIC(19,2) in PostgreSQL) to avoid binary floating-point rounding errors.
+    patterns:
+      - pattern-either:
+          - pattern: double $NAME;
+          - pattern: float $NAME;
+          - pattern: double? $NAME;
+          - pattern: float? $NAME;
+          - pattern: "public double $NAME { get; set; }"
+          - pattern: "public float $NAME { get; set; }"
+          - pattern: "public double $NAME { get; init; }"
+          - pattern: "public float $NAME { get; init; }"
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i).*(amount|balance|limit|money|fee|credit|debit|total|price).*
+
+  - id: minibank-no-sensitive-secrets-in-logs
+    languages: [csharp]
+    severity: ERROR
+    message: >
+      Potential sensitive credential, token, or secret logged directly.
+      Never log passwords, JWTs, authorization headers, or signing keys.
+    patterns:
+      - pattern: $LOGGER.$METHOD(..., $ARG, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(LogTrace|LogDebug|LogInformation|LogWarning|LogError|LogCritical|Verbose|Debug|Information|Warning|Error|Fatal)$
+      - metavariable-regex:
+          metavariable: $ARG
+          regex: (?i).*(password|secret|token|jwt|bearer|signingKey|authorization|credential|connectionString).*
+
+  - id: minibank-no-unmasked-account-number-in-logs
+    languages: [csharp]
+    severity: ERROR
+    message: >
+      Account numbers must be masked using SensitiveDataMasker.MaskAccountNumber(...)
+      before writing to logs.
+    patterns:
+      - pattern: $LOGGER.$METHOD(..., $ARG, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(LogTrace|LogDebug|LogInformation|LogWarning|LogError|LogCritical|Verbose|Debug|Information|Warning|Error|Fatal)$
+      - metavariable-regex:
+          metavariable: $ARG
+          regex: (?i)(^|.*\.)(accountNumber|sourceAccount|targetAccount|sourceAccountNumber|targetAccountNumber)$
+      - pattern-not: $LOGGER.$METHOD(..., SensitiveDataMasker.MaskAccountNumber(...), ...)
+
+  - id: minibank-no-pii-in-logs
+    languages: [csharp]
+    severity: WARNING
+    message: >
+      Avoid logging raw customer PII (email, phone, fullName). Mask PII or log opaque entity IDs instead.
+    patterns:
+      - pattern: $LOGGER.$METHOD(..., $ARG, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(LogTrace|LogDebug|LogInformation|LogWarning|LogError|LogCritical|Verbose|Debug|Information|Warning|Error|Fatal)$
+      - metavariable-regex:
+          metavariable: $ARG
+          regex: (?i)(^|.*\.)(email|phone|fullName|requestBody)$
+
+  - id: minibank-no-raw-sql-string-interpolation
+    languages: [csharp]
+    severity: ERROR
+    message: >
+      Do not pass interpolated strings to FromSqlRaw or ExecuteSqlRaw; this risks SQL injection.
+      Use FromSqlInterpolated, FromSql, or parameterized queries instead.
+    pattern-either:
+      - pattern: $DB.FromSqlRaw($"...")
+      - pattern: $DB.ExecuteSqlRaw($"...")
+      - pattern: $DB.ExecuteSqlRawAsync($"...", ...)
+
+  - id: minibank-no-binary-formatter
+    languages: [csharp]
+    severity: ERROR
+    message: >
+      BinaryFormatter is insecure and removed from modern .NET. Use System.Text.Json for message serialization.
+    pattern: new BinaryFormatter(...)
+
+  - id: minibank-no-hardcoded-jwt-key
+    languages: [csharp]
+    severity: ERROR
+    message: >
+      Do not hardcode cryptographic signing keys in source code. Load keys from configuration,
+      environment variables, or dotnet user-secrets.
+    pattern: new SymmetricSecurityKey(Encoding.UTF8.GetBytes("..."))
+
+  - id: minibank-no-stacktrace-in-problem-details
+    languages: [csharp]
+    severity: ERROR
+    message: >
+      Never expose exception stack traces or raw exception strings in ProblemDetails responses.
+    pattern-either:
+      - pattern: $PD.Detail = $EX.StackTrace;
+      - pattern: $PD.Detail = $EX.ToString();
