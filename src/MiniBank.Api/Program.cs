@@ -107,17 +107,33 @@ try
 
     app.UseExceptionHandler();
 
-    if (app.Environment.IsDevelopment())
+    var openApiEnabled = app.Environment.IsDevelopment()
+        || builder.Configuration.GetValue("OpenApi:Enabled", false);
+    if (openApiEnabled)
     {
         app.MapOpenApi();
         app.MapScalarApiReference();
+    }
 
+    var autoMigrate = app.Environment.IsDevelopment()
+        || builder.Configuration.GetValue("Database:AutoMigrate", false);
+    var seedDemoData = app.Environment.IsDevelopment()
+        || builder.Configuration.GetValue("Database:SeedDemoData", false);
+
+    if (autoMigrate || seedDemoData)
+    {
         using var scope = app.Services.CreateScope();
-        var dbContext = scope.ServiceProvider.GetRequiredService<BankDbContext>();
-        await dbContext.Database.MigrateAsync();
+        if (autoMigrate)
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<BankDbContext>();
+            await dbContext.Database.MigrateAsync();
+        }
 
-        var seeder = scope.ServiceProvider.GetRequiredService<DatabaseSeeder>();
-        await seeder.SeedDemoDataAsync();
+        if (seedDemoData)
+        {
+            var seeder = scope.ServiceProvider.GetRequiredService<DatabaseSeeder>();
+            await seeder.SeedDemoDataAsync();
+        }
     }
 
     app.UseAuthentication();

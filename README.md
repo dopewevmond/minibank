@@ -176,3 +176,4 @@ npx newman run postman/MiniBank.postman_collection.json -e postman/MiniBank.Loca
 - **Concurrency & Deadlock Prevention**: `TransferProcessor` locks source and target rows using parameterized `SELECT ... FOR UPDATE` in deterministic ascending UUID order; accounts also carry an EF Core `version` concurrency token.
 - **Data Protection**: Account numbers are masked as `******0002` in logs and audit event payloads; tokens, passwords, and raw request bodies are never logged (enforced by [.semgrep/banking-rules.yml](.semgrep/banking-rules.yml)).
 - **Operations**: See [docs/RUNBOOK.md](docs/RUNBOOK.md) for DLQ inspection and stuck-transfer replay procedures.
+- **Cloud Deployment (Terraform)**: See [docs/DEPLOY_GCP_NEON.md](docs/DEPLOY_GCP_NEON.md) to provision Neon PostgreSQL 16 + GCP Always Free `e2-micro` + Cloudflare Tunnel with zero open public inbound ports.

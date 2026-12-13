@@ -1,0 +1,60 @@
+services:
+  artemis:
+    image: apache/activemq-artemis:latest-alpine
+    container_name: minibank-artemis
+    restart: unless-stopped
+    environment:
+      ARTEMIS_USER: ${ARTEMIS_USER:-artemis}
+      ARTEMIS_PASSWORD: ${ARTEMIS_PASSWORD}
+      ANONYMOUS_LOGIN: "false"
+      JAVA_ARGS_APPEND: "-Xms128m -Xmx256m"
+    ports:
+      # Loopback only — access Artemis console securely via IAP SSH tunnel
+      - "127.0.0.1:8161:8161"
+    volumes:
+      - ./artemis/broker.xml:/var/lib/artemis-instance/etc-override/broker.xml:ro
+      - artemis_data:/var/lib/artemis-instance
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 5672 && nc -z localhost 8161"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+
+  api:
+    image: ${MINIBANK_IMAGE}
+    container_name: minibank-api
+    restart: unless-stopped
+    depends_on:
+      artemis:
+        condition: service_healthy
+    ports:
+      # Loopback only — public traffic enters exclusively through cloudflared
+      - "127.0.0.1:8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: ${NEON_CONNECTION_STRING}
+      Artemis__BrokerUri: amqp://artemis:5672
+      Artemis__Username: ${ARTEMIS_USER:-artemis}
+      Artemis__Password: ${ARTEMIS_PASSWORD}
+      Jwt__Issuer: ${JWT_ISSUER:-MiniBank}
+      Jwt__Audience: ${JWT_AUDIENCE:-MiniBank.Api}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY}
+      Jwt__ExpiryMinutes: ${JWT_EXPIRY_MINUTES:-60}
+      DemoUsers__CustomerEmail: ${DEMO_CUSTOMER_EMAIL:-customer@minibank.local}
+      DemoUsers__CustomerPassword: ${DEMO_CUSTOMER_PASSWORD}
+      DemoUsers__AdminEmail: ${DEMO_ADMIN_EMAIL:-admin@minibank.local}
+      DemoUsers__AdminPassword: ${DEMO_ADMIN_PASSWORD}
+      OpenApi__Enabled: ${OPENAPI_ENABLED:-true}
+      Database__AutoMigrate: ${DATABASE_AUTO_MIGRATE:-true}
+      Database__SeedDemoData: ${DATABASE_SEED_DEMO_DATA:-true}
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: minibank-cloudflared
+    restart: unless-stopped
+    depends_on:
+      - api
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+
+volumes:
+  artemis_data:

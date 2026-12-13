@@ -1,0 +1,21 @@
+# Copy to terraform.tfvars (gitignored) and fill in your values.
+# Prefer exporting NEON_API_KEY and CLOUDFLARE_API_TOKEN as env vars instead of placing them in tfvars.
+
+gcp_project_id        = "your-gcp-project-id"
+gcp_region            = "us-east1"
+neon_region_id        = "aws-us-east-1"
+
+cloudflare_account_id = "your-cloudflare-account-id"
+cloudflare_zone_id    = "your-cloudflare-zone-id"
+domain_name           = "yourdomain.com"
+api_subdomain         = "minibank"
+
+# Make sure your GHCR package visibility is Public (or docker login on the VM)
+minibank_image        = "ghcr.io/your-github-user/your-repo/minibank-api:latest"
+
+demo_customer_password = "replace-with-strong-demo-customer-password"
+demo_admin_password    = "replace-with-strong-demo-admin-password"
+
+enable_open_api     = true
+enable_auto_migrate = true
+enable_demo_seeding = true

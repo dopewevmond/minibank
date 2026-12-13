@@ -23,6 +23,21 @@ appsettings.Development.Local.json
 decisions.log
 .local/
 
+# Terraform state, caches, and secret tfvars
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
 # OS files
 .DS_Store
 Thumbs.db
