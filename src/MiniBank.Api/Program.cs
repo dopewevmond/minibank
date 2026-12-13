@@ -1,0 +1,172 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using FluentValidation;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using MiniBank.Api.Common;
+using MiniBank.Api.Consumers;
+using MiniBank.Api.Data;
+using MiniBank.Api.Features.Accounts;
+using MiniBank.Api.Features.Customers;
+using MiniBank.Api.Features.Transfers;
+using MiniBank.Api.Messaging;
+using MiniBank.Api.Observability;
+using MiniBank.Api.Security;
+using OpenTelemetry.Metrics;
+using Scalar.AspNetCore;
+using Serilog;
+using Serilog.Formatting.Compact;
+
+Log.Logger = new LoggerConfiguration()
+    .WriteTo.Console(new RenderedCompactJsonFormatter())
+    .CreateBootstrapLogger();
+
+try
+{
+    var builder = WebApplication.CreateBuilder(args);
+
+    builder.Host.UseSerilog((context, services, configuration) =>
+    {
+        configuration
+            .ReadFrom.Configuration(context.Configuration)
+            .ReadFrom.Services(services)
+            .Enrich.FromLogContext()
+            .Enrich.WithMachineName()
+            .Enrich.WithProperty("Application", "MiniBank.Api")
+            .WriteTo.Console(new RenderedCompactJsonFormatter());
+    });
+
+    builder.Services
+        .AddControllers()
+        .AddJsonOptions(options =>
+        {
+            options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+            options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+            options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        });
+
+    builder.Services.AddOpenApi();
+    builder.Services.AddProblemDetails();
+    builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+    builder.Services.AddSingleton(TimeProvider.System);
+    builder.Services.AddValidatorsFromAssemblyContaining<Program>();
+
+    var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+        ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.");
+
+    builder.Services.AddDbContext<BankDbContext>(options =>
+        options.UseNpgsql(connectionString));
+
+    builder.Services.AddMiniBankSecurity(builder.Configuration);
+
+    builder.Services.AddScoped<ICustomerService, CustomerService>();
+    builder.Services.AddScoped<IAccountService, AccountService>();
+    builder.Services.AddScoped<TransferService>();
+    builder.Services.AddScoped<ITransferService>(sp => sp.GetRequiredService<TransferService>());
+    builder.Services.AddScoped<ITransferExecutionService>(sp => sp.GetRequiredService<TransferService>());
+    builder.Services.AddScoped<DatabaseSeeder>();
+
+    builder.Services.Configure<ArtemisOptions>(builder.Configuration.GetSection(ArtemisOptions.SectionName));
+    builder.Services.AddSingleton<INmsConnectionManager, NmsConnectionManager>();
+    builder.Services.AddSingleton<IMessagePublisher, MessagePublisher>();
+
+    builder.Services.AddHostedService<NmsConnectionHostedService>();
+    builder.Services.AddHostedService<TransferProcessor>();
+    builder.Services.AddHostedService<NotificationConsumer>();
+    builder.Services.AddHostedService<AuditConsumer>();
+
+    builder.Services.AddSingleton<MiniBankMetrics>();
+    builder.Services
+        .AddOpenTelemetry()
+        .WithMetrics(metrics =>
+        {
+            metrics
+                .AddMeter(MiniBankMetrics.MeterName)
+                .AddAspNetCoreInstrumentation()
+                .AddPrometheusExporter();
+        });
+
+    builder.Services
+        .AddHealthChecks()
+        .AddNpgSql(connectionString, name: "postgresql", tags: ["ready"])
+        .AddCheck<ArtemisHealthCheck>("artemis", tags: ["ready"]);
+
+    var app = builder.Build();
+
+    app.UseMiddleware<CorrelationIdMiddleware>();
+    app.UseSerilogRequestLogging(options =>
+    {
+        options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
+        options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+        {
+            diagnosticContext.Set("CorrelationId", CorrelationIdContext.GetOrCreate(httpContext));
+        };
+    });
+
+    app.UseExceptionHandler();
+
+    if (app.Environment.IsDevelopment())
+    {
+        app.MapOpenApi();
+        app.MapScalarApiReference();
+
+        using var scope = app.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<BankDbContext>();
+        await dbContext.Database.MigrateAsync();
+
+        var seeder = scope.ServiceProvider.GetRequiredService<DatabaseSeeder>();
+        await seeder.SeedDemoDataAsync();
+    }
+
+    app.UseAuthentication();
+    app.UseAuthorization();
+
+    app.MapControllers();
+    app.MapPrometheusScrapingEndpoint("/metrics");
+
+    app.MapHealthChecks("/health/ready", new HealthCheckOptions
+    {
+        Predicate = check => check.Tags.Contains("ready"),
+        ResponseWriter = WriteHealthResponseAsync
+    });
+
+    app.MapHealthChecks("/health/live", new HealthCheckOptions
+    {
+        Predicate = _ => false,
+        ResponseWriter = WriteHealthResponseAsync
+    });
+
+    await app.RunAsync();
+}
+catch (Exception ex) when (ex is not HostAbortedException)
+{
+    Log.Fatal(ex, "MiniBank API terminated unexpectedly");
+    throw;
+}
+finally
+{
+    await Log.CloseAndFlushAsync();
+}
+
+static Task WriteHealthResponseAsync(HttpContext context, HealthReport report)
+{
+    context.Response.ContentType = "application/json; charset=utf-8";
+
+    var payload = new
+    {
+        status = report.Status.ToString(),
+        checks = report.Entries.ToDictionary(
+            entry => entry.Key,
+            entry => new
+            {
+                status = entry.Value.Status.ToString(),
+                description = entry.Value.Description
+            })
+    };
+
+    return context.Response.WriteAsync(JsonSerializer.Serialize(payload));
+}
+
+public partial class Program;
