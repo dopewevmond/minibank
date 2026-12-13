@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: minibank-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-minibank}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-minibank_dev_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-minibank}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-minibank} -d ${POSTGRES_DB:-minibank}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  artemis:
+    image: apache/activemq-artemis:latest-alpine
+    container_name: minibank-artemis
+    environment:
+      ARTEMIS_USER: ${ARTEMIS_USER:-artemis}
+      ARTEMIS_PASSWORD: ${ARTEMIS_PASSWORD:-artemis_dev_pw}
+      ANONYMOUS_LOGIN: "false"
+    ports:
+      - "5672:5672"
+      - "8161:8161"
+    volumes:
+      - ./artemis/broker.xml:/var/lib/artemis-instance/etc-override/broker.xml:ro
+      - artemis_data:/var/lib/artemis-instance/data
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 5672 && nc -z localhost 8161"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: minibank-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      artemis:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-minibank};Username=${POSTGRES_USER:-minibank};Password=${POSTGRES_PASSWORD:-minibank_dev_pw}
+      Artemis__BrokerUri: amqp://artemis:5672
+      Artemis__Username: ${ARTEMIS_USER:-artemis}
+      Artemis__Password: ${ARTEMIS_PASSWORD:-artemis_dev_pw}
+      Jwt__Issuer: ${Jwt__Issuer:-MiniBank}
+      Jwt__Audience: ${Jwt__Audience:-MiniBank.Api}
+      Jwt__SigningKey: ${Jwt__SigningKey:-dev-only-jwt-signing-key-must-be-at-least-32-chars}
+      Jwt__ExpiryMinutes: ${Jwt__ExpiryMinutes:-60}
+      DemoUsers__CustomerEmail: ${DemoUsers__CustomerEmail:-customer@minibank.local}
+      DemoUsers__CustomerPassword: ${DemoUsers__CustomerPassword:-CustomerPass123!}
+      DemoUsers__AdminEmail: ${DemoUsers__AdminEmail:-admin@minibank.local}
+      DemoUsers__AdminPassword: ${DemoUsers__AdminPassword:-AdminPass123!}
+
+volumes:
+  postgres_data:
+  artemis_data:

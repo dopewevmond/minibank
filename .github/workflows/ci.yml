@@ -1,0 +1,175 @@
+name: MiniBank CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "true"
+  IMAGE_NAME: ghcr.io/${{ github.repository }}/minibank-api
+
+jobs:
+  build-and-test:
+    name: Build, Format, Test & Coverage
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+          cache: true
+
+      - name: Restore dependencies and local tools
+        run: |
+          dotnet restore MiniBank.sln
+          dotnet tool restore
+
+      - name: Build with warnings as errors
+        run: dotnet build MiniBank.sln --configuration Release --no-restore /warnaserror
+
+      - name: Verify code formatting
+        run: dotnet format MiniBank.sln --verify-no-changes --no-restore
+
+      - name: Run unit and integration tests with Coverlet coverage
+        run: |
+          dotnet test MiniBank.sln \
+            --configuration Release \
+            --no-build \
+            --collect:"XPlat Code Coverage" \
+            --results-directory ./TestResults \
+            -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura \
+            DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.ExcludeByFile="**/Migrations/*.cs"
+
+      - name: Generate coverage report and enforce 80% service-layer threshold
+        run: |
+          dotnet reportgenerator \
+            -reports:"TestResults/**/coverage.cobertura.xml" \
+            -targetdir:"coverage/report" \
+            -reporttypes:"Html;Cobertura;JsonSummary;TextSummary"
+          cat coverage/report/Summary.txt
+          python3 - <<'EOF'
+          import json, sys
+
+          with open("coverage/report/Summary.json", "r", encoding="utf-8") as f:
+              summary = json.load(f)
+
+          service_covered = 0
+          service_coverable = 0
+          for asm in summary["coverage"]["assemblies"]:
+              if asm["name"] != "MiniBank.Api":
+                  continue
+              for cls in asm["classesinassembly"]:
+                  name = cls["name"]
+                  if any(k in name for k in ("Service", "RuleValidator", "MoneyHelper", "SensitiveDataMasker")):
+                      service_covered += cls["coveredlines"]
+                      service_coverable += cls["coverablelines"]
+
+          overall_pct = summary["summary"]["linecoverage"]
+          service_pct = (service_covered / service_coverable * 100.0) if service_coverable else 0.0
+          print(f"Overall line coverage: {overall_pct:.2f}%")
+          print(f"Service-layer line coverage: {service_pct:.2f}% ({service_covered}/{service_coverable})")
+
+          if service_pct < 80.0:
+              print("::error::Service-layer line coverage is below the 80% minimum threshold.")
+              sys.exit(1)
+          EOF
+
+      - name: Upload coverage report artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: coverage/report
+
+      - name: Scan NuGet dependencies for vulnerabilities
+        run: |
+          dotnet list MiniBank.sln package --vulnerable --include-transitive | tee vuln-report.txt
+          if grep -E "High|Critical" vuln-report.txt; then
+            echo "::error::High or Critical vulnerable NuGet packages detected."
+            exit 1
+          fi
+
+  security-scans:
+    name: Semgrep SAST & Trivy FS Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Semgrep with custom banking rules and C# security rulesets
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            .semgrep/banking-rules.yml
+            p/csharp
+            p/secrets
+
+      - name: Run Trivy filesystem vulnerability and secret scan
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+  docker:
+    name: Build, Scan & Publish Docker Image
+    runs-on: ubuntu-latest
+    needs: [build-and-test, security-scans]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker image locally
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:ci
+
+      - name: Scan Docker image with Trivy
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:ci
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
