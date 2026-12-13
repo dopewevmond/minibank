@@ -167,15 +167,15 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
-                  "const data = pm.response.json();",
+                  "const res = pm.response.json();",
                   "pm.test('Received Customer Bearer token', () => {",
-                  "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
-                  "    pm.expect(data.tokenType).to.eql('Bearer');",
-                  "    pm.expect(data.role).to.eql('Customer');",
-                  "    pm.expect(data.customerId).to.be.a('string');",
+                  "    pm.expect(res.accessToken).to.be.a('string').and.not.empty;",
+                  "    pm.expect(res.tokenType).to.eql('Bearer');",
+                  "    pm.expect(res.role).to.eql('Customer');",
+                  "    pm.expect(res.customerId).to.be.a('string');",
                   "});",
-                  "pm.collectionVariables.set('customerToken', data.accessToken);",
-                  "pm.collectionVariables.set('demoCustomerId', data.customerId);"
+                  "pm.collectionVariables.set('customerToken', res.accessToken);",
+                  "pm.collectionVariables.set('demoCustomerId', res.customerId);"
                 ]
               }
             }
@@ -200,12 +200,12 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200 OK', () => pm.response.to.have.status(200));",
-                  "const data = pm.response.json();",
+                  "const res = pm.response.json();",
                   "pm.test('Received Admin Bearer token', () => {",
-                  "    pm.expect(data.accessToken).to.be.a('string').and.not.empty;",
-                  "    pm.expect(data.role).to.eql('Admin');",
+                  "    pm.expect(res.accessToken).to.be.a('string').and.not.empty;",
+                  "    pm.expect(res.role).to.eql('Admin');",
                   "});",
-                  "pm.collectionVariables.set('adminToken', data.accessToken);"
+                  "pm.collectionVariables.set('adminToken', res.accessToken);"
                 ]
               }
             }
@@ -268,12 +268,12 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
-                  "const data = pm.response.json();",
+                  "const res = pm.response.json();",
                   "pm.test('Customer created with UUID', () => {",
-                  "    pm.expect(data.id).to.be.a('string');",
-                  "    pm.expect(data.fullName).to.eql('Kwame Boateng');",
+                  "    pm.expect(res.id).to.be.a('string');",
+                  "    pm.expect(res.fullName).to.eql('Kwame Boateng');",
                   "});",
-                  "pm.collectionVariables.set('createdCustomerId', data.id);"
+                  "pm.collectionVariables.set('createdCustomerId', res.id);"
                 ]
               }
             }
@@ -353,13 +353,13 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
-                  "const data = pm.response.json();",
+                  "const res = pm.response.json();",
                   "pm.test('Account has 10-digit number and ACTIVE status', () => {",
-                  "    pm.expect(data.accountNumber).to.match(/^\\d{10}$/);",
-                  "    pm.expect(data.status).to.eql('ACTIVE');",
-                  "    pm.expect(data.balance).to.eql(0);",
+                  "    pm.expect(res.accountNumber).to.match(/^\\d{10}$/);",
+                  "    pm.expect(res.status).to.eql('ACTIVE');",
+                  "    pm.expect(res.balance).to.eql(0);",
                   "});",
-                  "pm.collectionVariables.set('testSourceAccount', data.accountNumber);"
+                  "pm.collectionVariables.set('testSourceAccount', res.accountNumber);"
                 ]
               }
             }
@@ -387,8 +387,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 201 Created', () => pm.response.to.have.status(201));",
-                  "const data = pm.response.json();",
-                  "pm.collectionVariables.set('testTargetAccount', data.accountNumber);"
+                  "const res = pm.response.json();",
+                  "pm.collectionVariables.set('testTargetAccount', res.accountNumber);"
                 ]
               }
             }
@@ -599,12 +599,12 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 202 Accepted', () => pm.response.to.have.status(202));",
-                  "const data = pm.response.json();",
+                  "const res = pm.response.json();",
                   "pm.test('Transfer queued as PENDING with TRF reference', () => {",
-                  "    pm.expect(data.reference).to.match(/^TRF-/);",
-                  "    pm.expect(data.status).to.eql('PENDING');",
+                  "    pm.expect(res.reference).to.match(/^TRF-/);",
+                  "    pm.expect(res.status).to.eql('PENDING');",
                   "});",
-                  "pm.collectionVariables.set('transferReference', data.reference);"
+                  "pm.collectionVariables.set('transferReference', res.reference);"
                 ]
               }
             }
