@@ -7,7 +7,7 @@ Quick reference for monitoring MiniBank API, inspecting Dead-Letter Queue (DLQ) 
 ## 1. Health & Metrics Checks
 
 - **Liveness**: `GET /health/live` — confirms the ASP.NET Core process is responsive.
-- **Readiness**: `GET /health/ready` — verifies live connectivity to **PostgreSQL** and **ActiveMQ Artemis**.
+- **Readiness**: `GET /health/ready` — verifies live connectivity to **PostgreSQL** and **ActiveMQ Artemis**, and (`topic-subscriptions`) that the audit and notification consumers have registered their durable subscriptions on the transfer events topic. A topic only delivers to subscriptions that already exist, so before that, transfer events could be missed.
 - **Version**: `GET /version` — the running build, e.g. `{"version":"1.0.0","commit":"<git sha>"}`. Images built by CI carry their commit; local builds report `"unknown"`. Health checks pass on any version, so use this to confirm which build is live.
 - **Prometheus Metrics**: `GET /metrics`
   - `minibank_transfers_completed_total`: Counter of successfully settled transfers (tagged by `currency`).

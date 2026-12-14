@@ -16,6 +16,7 @@ public sealed class AuditConsumer : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ArtemisOptions _options;
     private readonly TimeProvider _timeProvider;
+    private readonly TopicSubscriptions _subscriptions;
     private readonly ILogger<AuditConsumer> _logger;
 
     public AuditConsumer(
@@ -23,12 +24,14 @@ public sealed class AuditConsumer : BackgroundService
         IServiceScopeFactory scopeFactory,
         IOptions<ArtemisOptions> options,
         TimeProvider timeProvider,
+        TopicSubscriptions subscriptions,
         ILogger<AuditConsumer> logger)
     {
         _connectionManager = connectionManager;
         _scopeFactory = scopeFactory;
         _options = options.Value;
         _timeProvider = timeProvider;
+        _subscriptions = subscriptions;
         _logger = logger;
     }
 
@@ -50,6 +53,7 @@ public sealed class AuditConsumer : BackgroundService
                 using var session = connection.CreateSession(AcknowledgementMode.Transactional);
                 var topic = session.GetTopic(_options.TransferEventsTopic);
                 using var consumer = session.CreateDurableConsumer(topic, SubscriptionName, null, false);
+                _subscriptions.MarkRegistered(SubscriptionName);
 
                 _logger.LogInformation(
                     "AuditConsumer subscribed durably as {Subscription} on topic {TopicName}",

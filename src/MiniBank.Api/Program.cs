@@ -70,6 +70,7 @@ try
 
     builder.Services.Configure<ArtemisOptions>(builder.Configuration.GetSection(ArtemisOptions.SectionName));
     builder.Services.AddSingleton<INmsConnectionManager, NmsConnectionManager>();
+    builder.Services.AddSingleton<TopicSubscriptions>();
     builder.Services.AddSingleton<IMessagePublisher, MessagePublisher>();
 
     builder.Services.AddHostedService<NmsConnectionHostedService>();
@@ -91,7 +92,8 @@ try
     builder.Services
         .AddHealthChecks()
         .AddNpgSql(connectionString, name: "postgresql", tags: ["ready"])
-        .AddCheck<ArtemisHealthCheck>("artemis", tags: ["ready"]);
+        .AddCheck<ArtemisHealthCheck>("artemis", tags: ["ready"])
+        .AddCheck<TopicSubscriptionsHealthCheck>("topic-subscriptions", tags: ["ready"]);
 
     var app = builder.Build();
 

@@ -12,15 +12,18 @@ public sealed class NotificationConsumer : BackgroundService
 
     private readonly INmsConnectionManager _connectionManager;
     private readonly ArtemisOptions _options;
+    private readonly TopicSubscriptions _subscriptions;
     private readonly ILogger<NotificationConsumer> _logger;
 
     public NotificationConsumer(
         INmsConnectionManager connectionManager,
         IOptions<ArtemisOptions> options,
+        TopicSubscriptions subscriptions,
         ILogger<NotificationConsumer> logger)
     {
         _connectionManager = connectionManager;
         _options = options.Value;
+        _subscriptions = subscriptions;
         _logger = logger;
     }
 
@@ -42,6 +45,7 @@ public sealed class NotificationConsumer : BackgroundService
                 using var session = connection.CreateSession(AcknowledgementMode.Transactional);
                 var topic = session.GetTopic(_options.TransferEventsTopic);
                 using var consumer = session.CreateDurableConsumer(topic, SubscriptionName, null, false);
+                _subscriptions.MarkRegistered(SubscriptionName);
 
                 _logger.LogInformation(
                     "NotificationConsumer subscribed durably as {Subscription} on topic {TopicName}",
