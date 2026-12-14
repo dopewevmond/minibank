@@ -10,19 +10,19 @@ MiniBank demonstrates synchronous account operations (customers, accounts, depos
 
 ```mermaid
 flowchart LR
-    Client["Client / API Consumer"] -->|POST /api/v1/transfers + Idempotency-Key| Api["MiniBank.Api (ASP.NET Core)"]
-    Api -->|1. Save PENDING Transfer| Pg[("PostgreSQL 16")]
-    Api -->|2. Commit, then publish TransferRequested| ReqQ[("Artemis Queue\nbank.transfers.requested")]
-    Api -->|202 Accepted + reference| Client
+    Client["Client / API Consumer"] -->|"POST /api/v1/transfers + Idempotency-Key"| Api["MiniBank.Api (ASP.NET Core)"]
+    Api -->|"1. Save PENDING Transfer"| Pg[("PostgreSQL 16")]
+    Api -->|"2. Commit, then publish TransferRequested"| ReqQ[("Artemis Queue<br/>bank.transfers.requested")]
+    Api -->|"202 Accepted + reference"| Client
 
-    ReqQ -->|3. Transacted NMS Session| Proc["TransferProcessor\n(BackgroundService)"]
-    Proc -->|4. SELECT FOR UPDATE in ascending ID order\nApply rules, debit/credit, COMPLETED/FAILED| Pg
-    Proc -->|5. Publish event + session.Commit()| EvtT[("Artemis Topic\nbank.transfers.events")]
-    ReqQ -.->|3 failed technical deliveries\nbackoff 2s x 2| Dlq[("Artemis Queue\nDLQ")]
+    ReqQ -->|"3. Transacted NMS Session"| Proc["TransferProcessor<br/>(BackgroundService)"]
+    Proc -->|"4. SELECT FOR UPDATE in ascending ID order<br/>Apply rules, debit/credit, COMPLETED/FAILED"| Pg
+    Proc -->|"5. Publish event + session.Commit()"| EvtT[("Artemis Topic<br/>bank.transfers.events")]
+    ReqQ -.->|"3 failed technical deliveries<br/>backoff 2s x 2"| Dlq[("Artemis Queue<br/>DLQ")]
 
-    EvtT -->|Durable sub: notification| Notif["NotificationConsumer\n(Mock SMS/Email logs)"]
-    EvtT -->|Durable sub: audit| Audit["AuditConsumer"]
-    Audit -->|Insert JSONB audit row| Pg
+    EvtT -->|"Durable sub: notification"| Notif["NotificationConsumer<br/>(Mock SMS/Email logs)"]
+    EvtT -->|"Durable sub: audit"| Audit["AuditConsumer"]
+    Audit -->|"Insert JSONB audit row"| Pg
 ```
 
 ### Why Apache NMS on ActiveMQ Artemis instead of RabbitMQ?
@@ -58,6 +58,7 @@ docker compose up --build
 
 Once healthy (typically under 60 seconds):
 
+- **Start page**: `http://localhost:8080/` (what the project does, how to try it, and the demo logins)
 - **API Base URL**: `http://localhost:8080/api/v1`
 - **Interactive API Docs (Scalar)**: `http://localhost:8080/scalar/v1`
 - **OpenAPI Spec**: `http://localhost:8080/openapi/v1.json`

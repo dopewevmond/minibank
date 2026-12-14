@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using MiniBank.Api.Common;
 using MiniBank.Api.Data;
@@ -231,6 +232,36 @@ public sealed class ApiSecurityAndCrudTests : IAsyncLifetime
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("version").GetString()));
         Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("commit").GetString()));
+    }
+
+    [Fact]
+    public async Task LandingPage_IsPublicHtmlWithRepoLinkInNewTabAndBothDemoLogins()
+    {
+        var response = await _client.GetAsync("/");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains(
+            "<a href=\"https://github.com/dopewevmond/minibank\" target=\"_blank\" rel=\"noopener noreferrer\">",
+            html);
+        Assert.Contains("customer@minibank.local", html);
+        Assert.Contains(MiniBankContainersFixture.DemoCustomerPassword, html);
+        Assert.Contains("admin@minibank.local", html);
+        Assert.Contains(MiniBankContainersFixture.DemoAdminPassword, html);
+    }
+
+    [Fact]
+    public async Task LandingPage_HtmlEncodesConfiguredValues()
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("DemoUsers:AdminPassword", "<script>alert(1)</script>&"));
+        using var client = factory.CreateClient();
+
+        var html = await client.GetStringAsync("/");
+
+        Assert.DoesNotContain("<script>alert(1)</script>", html);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;&amp;", html);
     }
 
     [Fact]
