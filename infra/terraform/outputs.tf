@@ -53,3 +53,13 @@ output "runtime_env_secret" {
   description = "Secret Manager secret holding the VM's runtime .env (fetched by the VM at boot)."
   value       = google_secret_manager_secret.minibank_env.id
 }
+
+output "github_deploy_variables" {
+  description = "Run these once (after the first apply) so the CI deploy job can reach the VM. None of the values are secret."
+  value       = <<-EOT
+    gh variable set GCP_WIF_PROVIDER --body "${google_iam_workload_identity_pool_provider.github.name}"
+    gh variable set GCP_DEPLOYER_SA --body "${google_service_account.github_deployer.email}"
+    gh variable set GCP_VM_NAME --body "${google_compute_instance.minibank.name}"
+    gh variable set GCP_VM_ZONE --body "${local.gcp_zone}"
+  EOT
+}

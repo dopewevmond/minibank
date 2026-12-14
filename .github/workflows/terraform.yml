@@ -1,7 +1,16 @@
 name: Terraform Plan & Security Check
 
+# PR: plan + sticky comment. Merge to main: plan + automatic apply, unless the plan deletes or
+# replaces anything. Manual dispatch on main with `apply`: applies whatever the plan contains.
 on:
   pull_request:
+    branches: [main]
+    paths:
+      - "infra/terraform/**"
+      - "docker-compose.prod.yml"
+      - "artemis/broker.xml"
+      - ".github/workflows/terraform.yml"
+  push:
     branches: [main]
     paths:
       - "infra/terraform/**"
@@ -23,6 +32,12 @@ permissions:
   contents: read
   pull-requests: write
   id-token: write
+
+# One run per PR branch (newer commits cancel older plans). Runs on main queue and are never
+# cancelled, so an apply is never interrupted halfway.
+concurrency:
+  group: terraform-${{ github.event_name == 'pull_request' && github.head_ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -93,10 +108,12 @@ jobs:
             export TF_VAR_cloudflare_zone_id="$CLOUDFLARE_ZONE_ID"
             export TF_VAR_domain_name="$DOMAIN_NAME"
             export TF_VAR_api_subdomain="${API_SUBDOMAIN:-minibank}"
+            export TF_VAR_github_repository="$GITHUB_REPOSITORY"
+            export TF_VAR_github_repository_id="$GITHUB_REPOSITORY_ID"
             export TF_VAR_minibank_image="${MINIBANK_IMAGE:-ghcr.io/${GITHUB_REPOSITORY}/minibank-api:latest}"
             export TF_VAR_demo_customer_password="$DEMO_CUSTOMER_PASSWORD"
             export TF_VAR_demo_admin_password="$DEMO_ADMIN_PASSWORD"
-            terraform plan -no-color -input=false -out=tfplan 2>&1 | tee plan_output.txt
+            terraform plan -no-color -input=false -lock-timeout=5m -out=tfplan 2>&1 | tee plan_output.txt
           '
 
       - name: Post Terraform Plan to Pull Request
@@ -167,6 +184,25 @@ jobs:
         if: steps.fmt.outcome != 'success' || steps.plan.outcome != 'success'
         run: exit 1
 
-      - name: Terraform Apply (Manual Workflow Dispatch Only)
-        if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply'
-        run: doppler run -- terraform apply -auto-approve -input=false tfplan
+      # Deleting or replacing a resource can lose data (the Neon project holds the database) or
+      # cause downtime (VM replacement), so a merge never applies that on its own. Review the plan,
+      # then run this workflow manually on main with `apply`.
+      - name: Block automatic apply of deletes and replacements
+        if: github.event_name == 'push'
+        run: |
+          # Only resource addresses are printed; the plan JSON itself (which holds secret values) is never written out.
+          destructive="$(terraform show -json tfplan | jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "  " + .address')"
+          if [ -n "$destructive" ]; then
+            echo "::error::Plan deletes or replaces resources, so it was not applied automatically:"
+            echo "$destructive"
+            echo "Review the plan above, then run Actions -> Terraform Plan & Security Check -> Run workflow (branch main, action apply)."
+            exit 1
+          fi
+          echo "No deletes or replacements; applying automatically."
+
+      - name: Terraform Apply
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' ||
+           (github.event_name == 'workflow_dispatch' && inputs.action == 'apply'))
+        run: doppler run -- terraform apply -auto-approve -input=false -lock-timeout=5m tfplan
