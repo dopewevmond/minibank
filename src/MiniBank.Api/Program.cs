@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
@@ -47,6 +48,19 @@ try
             options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.AllowReadingFromString;
             options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
         });
+
+    // Cloudflare terminates TLS and cloudflared forwards plain HTTP to this container, so the
+    // original scheme only arrives in X-Forwarded-Proto. Honour it so absolute URLs (OpenAPI
+    // servers, Location headers) use https. The proxy's address on the Docker network is not
+    // fixed, so the known-proxy lists are cleared; the API port is published on 127.0.0.1 only,
+    // so cloudflared is the only thing that can reach it. Only the scheme is trusted, not
+    // X-Forwarded-For or X-Forwarded-Host.
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedProto;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
 
     builder.Services.AddOpenApi();
     builder.Services.AddProblemDetails();
@@ -99,6 +113,7 @@ try
 
     var app = builder.Build();
 
+    app.UseForwardedHeaders();
     app.UseMiddleware<CorrelationIdMiddleware>();
     app.UseSerilogRequestLogging(options =>
     {

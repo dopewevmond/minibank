@@ -265,6 +265,25 @@ public sealed class ApiSecurityAndCrudTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OpenApiServerUrl_UsesHttpsWhenProxyForwardsHttps()
+    {
+        // In production Cloudflare terminates TLS and cloudflared forwards plain HTTP,
+        // so the scheme the client used only arrives in X-Forwarded-Proto.
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.UseSetting("OpenApi:Enabled", "true"));
+        using var client = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/openapi/v1.json");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+
+        using var response = await client.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        var serverUrl = doc.RootElement.GetProperty("servers")[0].GetProperty("url").GetString();
+        Assert.StartsWith("https://", serverUrl);
+    }
+
+    [Fact]
     public async Task CustomerCanOnlyAccessOwnSeededAccount()
     {
         // Ensure demo customer exists in DB
