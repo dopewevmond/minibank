@@ -29,7 +29,6 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "10.0.x"
-          cache: true
 
       - name: Restore dependencies and local tools
         run: |
@@ -49,6 +48,7 @@ jobs:
             --no-build \
             --collect:"XPlat Code Coverage" \
             --results-directory ./TestResults \
+            --logger "trx" \
             -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura \
             DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.ExcludeByFile="**/Migrations/*.cs,**/obj/**/*.cs"
 
@@ -85,6 +85,13 @@ jobs:
               print("::error::Service-layer line coverage is below the 80% minimum threshold.")
               sys.exit(1)
           EOF
+
+      - name: Upload test results (TRX) on failure
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-results
+          path: TestResults/**/*.trx
 
       - name: Upload coverage report artifact
         uses: actions/upload-artifact@v4
