@@ -33,6 +33,12 @@ variable "neon_api_key" {
   sensitive   = true
 }
 
+variable "neon_org_id" {
+  description = "Neon organization ID (org-...) to create the project in. Required when NEON_API_KEY is a personal key on an account that belongs to an organization; leave empty for an organization API key."
+  type        = string
+  default     = ""
+}
+
 variable "neon_region_id" {
   description = "Neon region ID (aws-us-east-1 sits close to GCP us-east1 for low database latency)."
   type        = string

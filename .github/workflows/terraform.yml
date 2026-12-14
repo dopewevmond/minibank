@@ -58,14 +58,11 @@ jobs:
       - name: Terraform Init (Neon Object Storage Backend)
         id: init
         run: |
+          # printf (not an indented heredoc): an indented EOF terminator never matches, which
+          # silently swallowed `terraform init` into the backend file.
           doppler run -- bash -euo pipefail -c '
-            cat <<EOF > ci-backend.hcl
-            bucket = "${NEON_STATE_BUCKET}"
-            region = "${NEON_STATE_REGION}"
-            endpoints = {
-              s3 = "${NEON_STATE_ENDPOINT}"
-            }
-            EOF
+            printf "bucket = \"%s\"\nregion = \"%s\"\nendpoints = {\n  s3 = \"%s\"\n}\n" \
+              "$NEON_STATE_BUCKET" "$NEON_STATE_REGION" "$NEON_STATE_ENDPOINT" > ci-backend.hcl
             terraform init -input=false -backend-config=ci-backend.hcl
             rm -f ci-backend.hcl
           '
@@ -76,7 +73,7 @@ jobs:
 
       - name: Trivy IaC Security Scan
         id: trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           scan-ref: infra/terraform
@@ -91,6 +88,7 @@ jobs:
             export TF_VAR_gcp_project_id="$GCP_PROJECT_ID"
             export TF_VAR_gcp_region="${GCP_REGION:-us-east1}"
             export TF_VAR_neon_region_id="${NEON_REGION_ID:-aws-us-east-1}"
+            export TF_VAR_neon_org_id="${NEON_ORG_ID:-}"
             export TF_VAR_cloudflare_account_id="$CLOUDFLARE_ACCOUNT_ID"
             export TF_VAR_cloudflare_zone_id="$CLOUDFLARE_ZONE_ID"
             export TF_VAR_domain_name="$DOMAIN_NAME"

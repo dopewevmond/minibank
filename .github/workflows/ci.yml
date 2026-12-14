@@ -109,16 +109,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # semgrep/semgrep-action is archived (its semgrep-agent:v1 image was last published in 2023),
+      # so run a pinned Semgrep CLI container directly. --error fails the job on any finding.
       - name: Run Semgrep with custom banking rules and C# security rulesets
-        uses: semgrep/semgrep-action@v1
-        with:
-          config: >-
-            .semgrep/banking-rules.yml
-            p/csharp
-            p/secrets
+        run: |
+          docker run --rm -v "${GITHUB_WORKSPACE}:/src" -w /src semgrep/semgrep:1.189.0 \
+            semgrep scan \
+              --config .semgrep/banking-rules.yml \
+              --config p/csharp \
+              --config p/secrets \
+              --error \
+              --metrics=off
 
       - name: Run Trivy filesystem vulnerability and secret scan
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -147,7 +151,7 @@ jobs:
           tags: ${{ env.IMAGE_NAME }}:ci
 
       - name: Scan Docker image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:ci
           format: table

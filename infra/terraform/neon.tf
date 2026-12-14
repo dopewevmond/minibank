@@ -2,6 +2,7 @@ resource "neon_project" "minibank" {
   name       = "${var.project_name}-pg16"
   pg_version = 16
   region_id  = var.neon_region_id
+  org_id     = var.neon_org_id != "" ? var.neon_org_id : null
 
   branch {
     name          = "main"

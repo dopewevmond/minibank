@@ -78,17 +78,14 @@ Infrastructure is defined in [infra/terraform/](../infra/terraform/) (Neon Postg
 ### Remote State in Neon Object Storage & Secrets via Doppler
 Secrets for local dev (`dde / dev`) and production Terraform (`dde / prd`) are managed in **Doppler** (project `dde`, configured in [doppler.yaml](../doppler.yaml)):
 1. Create a small bootstrap Neon project/bucket (e.g., `tfstate`) in Neon Console → **Object Storage** and generate a scoped credential (`storage:read`, `storage:write`).
-2. Populate the `prd` config in Doppler project `dde` with your Neon, GCP (`GOOGLE_CREDENTIALS`), Cloudflare, and demo user secrets.
+2. Populate the `prd` config in Doppler project `dde` with your Neon, GCP (`GOOGLE_CREDENTIALS`), Cloudflare, and demo user secrets. If `NEON_API_KEY` is a personal key and your Neon account belongs to an organization, also set `NEON_ORG_ID` (`org-...`, from Neon Console → Organization settings); an organization API key doesn't need it. This only affects creating the database project, not the state bucket, which uses its own `AWS_*` storage credentials.
 3. Add a single GitHub Actions secret `DOPPLER_TOKEN` (a Doppler Service Token scoped to `dde / prd`).
 4. To run Terraform locally with Doppler:
    ```bash
    cd infra/terraform
    doppler run --config prd -- bash -euo pipefail -c '
-     cat <<EOF > backend.hcl
-     bucket = "${NEON_STATE_BUCKET}"
-     region = "${NEON_STATE_REGION}"
-     endpoints = { s3 = "${NEON_STATE_ENDPOINT}" }
-     EOF
+     printf "bucket = \"%s\"\nregion = \"%s\"\nendpoints = { s3 = \"%s\" }\n" \
+       "$NEON_STATE_BUCKET" "$NEON_STATE_REGION" "$NEON_STATE_ENDPOINT" > backend.hcl
      terraform init -backend-config=backend.hcl
    '
    ```
