@@ -63,6 +63,7 @@ Once healthy (typically under 60 seconds):
 - **OpenAPI Spec**: `http://localhost:8080/openapi/v1.json`
 - **Health Checks**: `http://localhost:8080/health/live` and `http://localhost:8080/health/ready`
 - **Prometheus Metrics**: `http://localhost:8080/metrics`
+- **Running build**: `http://localhost:8080/version` (commit SHA in CI-built images)
 - **ActiveMQ Artemis Console**: `http://localhost:8161` (`artemis` / `artemis_dev_pw` by default)
 
 ### Demo Credentials (Development / Docker Compose)

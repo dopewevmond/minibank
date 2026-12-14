@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs on the VM as root, piped over IAP SSH by the `deploy` job in .github/workflows/ci.yml.
-# Rolls only the API container to the given image, waits for /health/ready, and puts the
-# previous image back if the new one never becomes ready. Artemis and cloudflared keep running.
+# Rolls only the API container to the given image, waits until /health/ready passes and /version
+# reports the image's commit, and puts the previous image back if that never happens.
+# Artemis and cloudflared keep running.
 # Prints no container logs: CI logs are public, and app logs are for the VM only.
 set -euo pipefail
 
@@ -18,9 +19,18 @@ compose() {
   MINIBANK_IMAGE="$1" docker compose -f docker-compose.prod.yml "${@:2}"
 }
 
+# CI tags each image with its full commit SHA; other tags (e.g. :latest) skip the commit check.
+expected_commit=""
+if [[ "${image##*:}" =~ ^[0-9a-f]{40}$ ]]; then
+  expected_commit="${image##*:}"
+fi
+
+# Usage: wait_ready [commit]. Ready means /health/ready passes and, if a commit is given,
+# /version reports it, which proves the new build (not the old container) is answering.
 wait_ready() {
   for _ in $(seq 1 36); do
-    if curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:8080/health/ready; then
+    if curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:8080/health/ready \
+      && { [ -z "${1:-}" ] || grep -q "\"commit\":\"$1\"" <<<"$(curl -fsS --max-time 5 http://127.0.0.1:8080/version)"; }; then
       return 0
     fi
     sleep 5
@@ -35,14 +45,14 @@ echo "Deploying:         $image"
 compose "$image" pull api
 compose "$image" up -d --no-deps api
 
-if wait_ready; then
-  echo "API is ready on $image"
+if wait_ready "$expected_commit"; then
+  echo "API is ready on $image${expected_commit:+ (/version reports commit $expected_commit)}"
   # Drop images no container uses any more (old API builds), so the 30 GB disk doesn't fill up.
   docker image prune -af >/dev/null
   exit 0
 fi
 
-echo "::error::$image did not report ready within 3 minutes."
+echo "::error::$image did not become ready${expected_commit:+ with /version reporting commit $expected_commit} within 3 minutes."
 docker compose -f docker-compose.prod.yml ps api
 if [ -n "$previous" ] && [ "$previous" != "$image" ]; then
   echo "Rolling back to $previous"

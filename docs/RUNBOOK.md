@@ -8,6 +8,7 @@ Quick reference for monitoring MiniBank API, inspecting Dead-Letter Queue (DLQ) 
 
 - **Liveness**: `GET /health/live` — confirms the ASP.NET Core process is responsive.
 - **Readiness**: `GET /health/ready` — verifies live connectivity to **PostgreSQL** and **ActiveMQ Artemis**.
+- **Version**: `GET /version` — the running build, e.g. `{"version":"1.0.0","commit":"<git sha>"}`. Images built by CI carry their commit; local builds report `"unknown"`. Health checks pass on any version, so use this to confirm which build is live.
 - **Prometheus Metrics**: `GET /metrics`
   - `minibank_transfers_completed_total`: Counter of successfully settled transfers (tagged by `currency`).
   - `minibank_transfers_failed_total`: Counter of transfers rejected by business rules (tagged by `currency`, `error_code`).
@@ -103,7 +104,7 @@ $(terraform output -raw iap_ssh_command) -- "sudo google_metadata_script_runner 
 The values are still stored (marked sensitive) in Terraform state, because Terraform generates them, so keep the Neon state bucket credentials restricted.
 
 ### Automatic API Deploys (CI → VM over IAP SSH)
-Every push to `main` that rebuilds the image ends with the **Deploy API to VM** job in [ci.yml](../.github/workflows/ci.yml). It SSHes in through IAP and runs [.github/scripts/deploy-api.sh](../.github/scripts/deploy-api.sh). The script swaps only the `api` container to the image tagged with that commit's SHA, then waits up to 3 minutes for `/health/ready`. If the new image never becomes ready, it puts the previous image back and the job fails. Artemis and cloudflared keep running throughout. CI logs are public, so the job prints no container logs; SSH in to read them.
+Every push to `main` that rebuilds the image ends with the **Deploy API to VM** job in [ci.yml](../.github/workflows/ci.yml). It SSHes in through IAP and runs [.github/scripts/deploy-api.sh](../.github/scripts/deploy-api.sh). The script swaps only the `api` container to the image tagged with that commit's SHA, then waits up to 3 minutes for `/health/ready` to pass and `/version` to report that commit. If that never happens, it puts the previous image back and the job fails. If a repository variable is missing, the job fails at its first step and names it. Artemis and cloudflared keep running throughout. CI logs are public, so the job prints no container logs; SSH in to read them.
 
 The job authenticates without any stored key. GitHub's OIDC token is exchanged through Workload Identity Federation for the `minibank-deployer` service account ([deploy.tf](../infra/terraform/deploy.tf)). Only `ci.yml` running on `main` of this repository can use it. The account can only do OS Login (with sudo) and IAP tunnelling to `minibank-vm`. Each run adds a throwaway SSH key to its OS Login profile that expires after 15 minutes.
 

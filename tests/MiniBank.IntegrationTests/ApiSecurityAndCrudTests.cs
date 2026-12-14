@@ -223,6 +223,17 @@ public sealed class ApiSecurityAndCrudTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Version_IsPublicAndReportsVersionAndCommit()
+    {
+        var response = await _client.GetAsync("/version");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("version").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("commit").GetString()));
+    }
+
+    [Fact]
     public async Task CustomerCanOnlyAccessOwnSeededAccount()
     {
         // Ensure demo customer exists in DB
