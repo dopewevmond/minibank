@@ -96,17 +96,22 @@ The VM's startup script contains no secrets. Terraform renders the runtime `.env
 
 Prerequisites: the **Secret Manager API** is enabled, and the Terraform service account has **Secret Manager Admin** (plus the roles listed under *Automatic API Deploys* below).
 
-After an apply that changes a secret, the running containers keep the old values until the VM fetches again. Re-run the startup script (or reboot the VM):
+After an apply that writes a new version of the secret, the **Load new runtime secrets on the VM** job in [terraform.yml](../.github/workflows/terraform.yml) loads it on the running VM, so no reboot is needed. It SSHes in the same way as the API deploy below and runs [.github/scripts/refresh-env.sh](../.github/scripts/refresh-env.sh). That script fetches the latest version into `/opt/minibank/.env` and runs `docker compose up -d`, which recreates only the containers whose settings changed. The API keeps the image it is running. If `/health/ready` does not pass within 3 minutes, the script puts the previous `.env` back and the job fails. The job is skipped when the same apply creates or replaces the VM, because a new VM fetches the latest version on its first boot. It holds a lock on the VM that it shares with the API deploy, so the two never change the stack at the same time.
+
+Doppler changes do not start a workflow on their own. After changing a value in Doppler, run **Actions → Terraform Plan & Security Check → Run workflow** on `main` with action `apply`.
+
+To reload by hand, re-run the startup script (or reboot the VM):
 ```bash
 $(terraform output -raw iap_ssh_command) -- "sudo google_metadata_script_runner startup"
 ```
+Note that this also moves the API to `:latest`.
 
 The values are still stored (marked sensitive) in Terraform state, because Terraform generates them, so keep the Neon state bucket credentials restricted.
 
 ### Automatic API Deploys (CI → VM over IAP SSH)
-Every push to `main` that rebuilds the image ends with the **Deploy API to VM** job in [ci.yml](../.github/workflows/ci.yml). It SSHes in through IAP and runs [.github/scripts/deploy-api.sh](../.github/scripts/deploy-api.sh). The script swaps only the `api` container to the image tagged with that commit's SHA, then waits up to 3 minutes for `/health/ready` to pass and `/version` to report that commit. If that never happens, it puts the previous image back and the job fails. If a repository variable is missing, the job fails at its first step and names it. Artemis and cloudflared keep running throughout. CI logs are public, so the job prints no container logs; SSH in to read them.
+Every push to `main` that rebuilds the image ends with the **Deploy API to VM** job in [ci.yml](../.github/workflows/ci.yml). It SSHes in through IAP (with the shared [run-on-vm](../.github/actions/run-on-vm/action.yml) action) and runs [.github/scripts/deploy-api.sh](../.github/scripts/deploy-api.sh). The script swaps only the `api` container to the image tagged with that commit's SHA, then waits up to 3 minutes for `/health/ready` to pass and `/version` to report that commit. If that never happens, it puts the previous image back and the job fails. If a repository variable is missing, the job fails at its first step and names it. Artemis and cloudflared keep running throughout. CI logs are public, so the job prints no container logs; SSH in to read them.
 
-The job authenticates without any stored key. GitHub's OIDC token is exchanged through Workload Identity Federation for the `minibank-deployer` service account ([deploy.tf](../infra/terraform/deploy.tf)). Only `ci.yml` running on `main` of this repository can use it. The account can only do OS Login (with sudo) and IAP tunnelling to `minibank-vm`. Each run adds a throwaway SSH key to its OS Login profile that expires after 15 minutes.
+The job authenticates without any stored key. GitHub's OIDC token is exchanged through Workload Identity Federation for the `minibank-deployer` service account ([deploy.tf](../infra/terraform/deploy.tf)). Only `ci.yml` and `terraform.yml` running on `main` of this repository can use it. The account can only do OS Login (with sudo) and IAP tunnelling to `minibank-vm`. Each run adds a throwaway SSH key to its OS Login profile that expires after 15 minutes.
 
 One-time setup:
 1. Enable the **Security Token Service API** (`sts.googleapis.com`).

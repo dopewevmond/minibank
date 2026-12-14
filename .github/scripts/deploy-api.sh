@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs on the VM as root, piped over IAP SSH by the `deploy` job in .github/workflows/ci.yml.
+# Runs on the VM as root, piped over IAP SSH by the `deploy` job in .github/workflows/ci.yml
+# (through .github/actions/run-on-vm).
 # Rolls only the API container to the given image, waits until /health/ready passes and /version
 # reports the image's commit, and puts the previous image back if that never happens.
 # Artemis and cloudflared keep running.
@@ -8,6 +9,13 @@ set -euo pipefail
 
 image="${1:?usage: deploy-api.sh <image-ref>}"
 cd /opt/minibank
+
+# One change to the stack at a time (shared with refresh-env.sh).
+exec 9>/run/lock/minibank-deploy.lock
+if ! flock -w 900 9; then
+  echo "::error::Another deploy held the VM's deploy lock for 15 minutes; giving up." >&2
+  exit 1
+fi
 
 if [ ! -f .env ]; then
   echo "::error::/opt/minibank/.env is missing: the VM's startup script has not finished (or failed)." >&2
