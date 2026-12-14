@@ -4,6 +4,8 @@ using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+using MiniBank.Api;
 using MiniBank.Api.Common;
 using MiniBank.Api.Consumers;
 using MiniBank.Api.Data;
@@ -159,6 +161,13 @@ try
     // Which build is serving traffic; the deploy job checks the commit after each rollout.
     var buildInfo = BuildInfo.FromAssembly(typeof(Program).Assembly);
     app.MapGet("/version", () => Results.Ok(buildInfo));
+
+    // A short "what is this and how do I try it" page, so the bare URL isn't a 404.
+    var landingPage = LandingPage.Render(
+        app.Services.GetRequiredService<IOptions<DemoUserOptions>>().Value,
+        openApiEnabled);
+    app.MapGet("/", () => Results.Content(landingPage, "text/html; charset=utf-8"))
+        .ExcludeFromDescription();
 
     await app.RunAsync();
 }
