@@ -187,18 +187,20 @@ jobs:
       # Deleting or replacing a resource can lose data (the Neon project holds the database) or
       # cause downtime (VM replacement), so a merge never applies that on its own. Review the plan,
       # then run this workflow manually on main with `apply`.
+      # Exception: a Secret Manager secret *version* is replaced whenever its content changes
+      # (e.g. a password rotated in Doppler); the secret and the VM are untouched.
       - name: Block automatic apply of deletes and replacements
         if: github.event_name == 'push'
         run: |
           # Only resource addresses are printed; the plan JSON itself (which holds secret values) is never written out.
-          destructive="$(terraform show -json tfplan | jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | "  " + .address')"
+          destructive="$(terraform show -json tfplan | jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | select(.type != "google_secret_manager_secret_version") | "  " + .address')"
           if [ -n "$destructive" ]; then
             echo "::error::Plan deletes or replaces resources, so it was not applied automatically:"
             echo "$destructive"
             echo "Review the plan above, then run Actions -> Terraform Plan & Security Check -> Run workflow (branch main, action apply)."
             exit 1
           fi
-          echo "No deletes or replacements; applying automatically."
+          echo "No deletes or replacements (other than secret versions); applying automatically."
 
       - name: Terraform Apply
         if: >-

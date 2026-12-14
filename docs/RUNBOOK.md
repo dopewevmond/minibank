@@ -92,7 +92,7 @@ Secrets for local dev (`dde / dev`) and production Terraform (`dde / prd`) are m
    ```
 
 ### Runtime Secrets on the VM (GCP Secret Manager)
-The VM's startup script contains no secrets. Terraform renders the runtime `.env` (Neon connection string, Artemis password, JWT signing key, demo passwords, Cloudflare tunnel token) into the Secret Manager secret `minibank-runtime-env` ([secrets.tf](../infra/terraform/secrets.tf)). Only the VM's service account (`minibank-vm-sa`) has `secretAccessor` on it. At boot the VM gets a token from its metadata server, fetches the secret, and writes `/opt/minibank/.env` (mode `600`).
+The VM's startup script contains no secrets. Terraform renders the runtime `.env` (Neon connection string, Artemis password, JWT signing key, demo passwords, Cloudflare tunnel token) into the Secret Manager secret `minibank-runtime-env` ([secrets.tf](../infra/terraform/secrets.tf)). Only the VM's service account (`minibank-vm-sa`) has `secretAccessor` on it. Every value in that file is single-quoted, so characters such as `$`, `#` and spaces reach the containers unchanged; the demo passwords in Doppler therefore must not contain a single quote or a newline (Terraform rejects them). At boot the VM gets a token from its metadata server, fetches the secret, and writes `/opt/minibank/.env` (mode `600`).
 
 Prerequisites: the **Secret Manager API** is enabled, and the Terraform service account has **Secret Manager Admin** (plus the roles listed under *Automatic API Deploys* below).
 
