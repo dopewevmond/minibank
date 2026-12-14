@@ -1,11 +1,19 @@
-# GitHub Actions deploys each new API image to the VM over IAP SSH (see the `deploy` job in
-# .github/workflows/ci.yml). It runs as a dedicated service account that can do nothing but log
-# in to this one VM, and it holds no key: GitHub's OIDC token is exchanged through Workload
-# Identity Federation, and only the CI workflow running on this repository's main branch can
-# use it.
+# GitHub Actions reaches the VM over IAP SSH to deploy each new API image (the `deploy` job in
+# .github/workflows/ci.yml) and to load new runtime secrets after an apply (the `refresh-vm-env`
+# job in .github/workflows/terraform.yml). Both run as a dedicated service account that can do
+# nothing but log in to this one VM, and it holds no key: GitHub's OIDC token is exchanged
+# through Workload Identity Federation, and only those two workflows running on this
+# repository's main branch can use it.
 
 locals {
-  github_ci_workflow_ref = "${var.github_repository}/.github/workflows/ci.yml@refs/heads/main"
+  github_deploy_workflow_refs = [
+    for workflow in ["ci.yml", "terraform.yml"] :
+    "${var.github_repository}/.github/workflows/${workflow}@refs/heads/main"
+  ]
+  # assertion.job_workflow_ref == '<ci ref>' || assertion.job_workflow_ref == '<terraform ref>'
+  github_deploy_workflow_condition = join(" || ", [
+    for ref in local.github_deploy_workflow_refs : "assertion.job_workflow_ref == '${ref}'"
+  ])
 }
 
 resource "google_service_account" "github_deployer" {
@@ -30,7 +38,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
 
   # The numeric repository ID survives renames and can't be claimed by a look-alike repo.
   # PR runs carry a refs/pull/... ref, so they are rejected here as well.
-  attribute_condition = "assertion.repository_id == '${var.github_repository_id}' && assertion.job_workflow_ref == '${local.github_ci_workflow_ref}'"
+  attribute_condition = "assertion.repository_id == '${var.github_repository_id}' && (${local.github_deploy_workflow_condition})"
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"

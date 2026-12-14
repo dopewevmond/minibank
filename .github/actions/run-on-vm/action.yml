@@ -1,0 +1,87 @@
+name: Run a script on the VM
+description: >-
+  Signs in to Google Cloud as the deployer service account (Workload Identity Federation, no key)
+  and pipes a script from this repository to the VM over IAP SSH, where it runs as root.
+  The calling job needs `permissions: id-token: write` and a checkout of the repository.
+
+inputs:
+  gcp-wif-provider:
+    description: Workload Identity provider resource name (repository variable GCP_WIF_PROVIDER).
+    required: true
+  gcp-deployer-sa:
+    description: Deployer service account email (repository variable GCP_DEPLOYER_SA).
+    required: true
+  gcp-vm-name:
+    description: VM instance name (repository variable GCP_VM_NAME).
+    required: true
+  gcp-vm-zone:
+    description: VM zone (repository variable GCP_VM_ZONE).
+    required: true
+  script:
+    description: Path of the script to run, relative to the repository root.
+    required: true
+  args:
+    description: "Space-separated arguments for the script. Each may use only letters, digits and . _ : / @ -"
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Check deploy variables
+      shell: bash
+      env:
+        GCP_WIF_PROVIDER: ${{ inputs.gcp-wif-provider }}
+        GCP_DEPLOYER_SA: ${{ inputs.gcp-deployer-sa }}
+        GCP_VM_NAME: ${{ inputs.gcp-vm-name }}
+        GCP_VM_ZONE: ${{ inputs.gcp-vm-zone }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        missing=""
+        for name in GCP_WIF_PROVIDER GCP_DEPLOYER_SA GCP_VM_NAME GCP_VM_ZONE; do
+          [ -n "${!name}" ] || missing="$missing $name"
+        done
+        if [ -n "$missing" ]; then
+          echo "::error::Repository variable(s) not set:$missing. Add them under Settings -> Secrets and variables -> Actions -> Variables (values: terraform output github_deploy_variables), then re-run this job."
+          exit 1
+        fi
+        # The arguments end up in a remote shell command line, so only allow plain words.
+        if ! [[ "$ARGS" =~ ^[A-Za-z0-9._:/@\ -]*$ ]]; then
+          echo "::error::Unsafe script arguments: $ARGS"
+          exit 1
+        fi
+
+    - name: Authenticate to Google Cloud (Workload Identity Federation)
+      id: auth
+      uses: google-github-actions/auth@v3
+      with:
+        workload_identity_provider: ${{ inputs.gcp-wif-provider }}
+        service_account: ${{ inputs.gcp-deployer-sa }}
+
+    - name: Set up gcloud
+      uses: google-github-actions/setup-gcloud@v3
+
+    - name: Run ${{ inputs.script }} on the VM
+      shell: bash
+      env:
+        SCRIPT: ${{ github.workspace }}/${{ inputs.script }}
+        ARGS: ${{ inputs.args }}
+        VM: ${{ inputs.gcp-vm-name }}
+        ZONE: ${{ inputs.gcp-vm-zone }}
+        PROJECT: ${{ steps.auth.outputs.project_id }}
+      run: |
+        set -euo pipefail
+        key="$RUNNER_TEMP/deploy_key"
+        rm -f "$key" "$key.pub"
+        ssh-keygen -q -t ed25519 -N '' -C github-actions-deploy -f "$key"
+        # Throwaway key on the deployer's own OS Login profile; it expires on its own.
+        user="$(gcloud compute os-login ssh-keys add --key-file="$key.pub" --ttl=15m \
+          --project="$PROJECT" --format='value(loginProfile.posixAccounts[0].username)')"
+        # IAP authenticates the tunnel to this exact instance, so first-use host key
+        # acceptance into a throwaway known_hosts file is safe here.
+        ssh -i "$key" \
+          -o ProxyCommand="gcloud compute start-iap-tunnel $VM 22 --listen-on-stdin --zone=$ZONE --project=$PROJECT --verbosity=warning" \
+          -o StrictHostKeyChecking=accept-new \
+          -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+          -o ServerAliveInterval=15 \
+          "$user@$VM" "sudo bash -s -- $ARGS" < "$SCRIPT"

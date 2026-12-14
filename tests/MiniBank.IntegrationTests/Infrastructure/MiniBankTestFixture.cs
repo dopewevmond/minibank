@@ -104,6 +104,32 @@ public sealed class MiniBankContainersFixture : IAsyncLifetime
         return token ?? throw new InvalidOperationException("Failed to deserialize login token.");
     }
 
+    /// <summary>
+    /// Waits until /health/ready passes. With Artemis enabled that includes every durable topic
+    /// subscription being registered, so no transfer event published afterwards can be missed
+    /// (a topic only delivers to subscriptions that already exist).
+    /// </summary>
+    public static async Task WaitUntilReadyAsync(HttpClient client, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow.Add(timeout);
+        while (true)
+        {
+            using var response = await client.GetAsync("/health/ready");
+            if (response.IsSuccessStatusCode)
+            {
+                return;
+            }
+
+            if (DateTimeOffset.UtcNow >= deadline)
+            {
+                throw new TimeoutException(
+                    $"/health/ready did not pass within {timeout}: {await response.Content.ReadAsStringAsync()}");
+            }
+
+            await Task.Delay(100);
+        }
+    }
+
     public static void SetBearerToken(HttpClient client, string token)
     {
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);

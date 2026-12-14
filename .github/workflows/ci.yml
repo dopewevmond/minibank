@@ -254,53 +254,15 @@ jobs:
       id-token: write
 
     steps:
-      - name: Check deploy variables
-        env:
-          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
-          GCP_DEPLOYER_SA: ${{ vars.GCP_DEPLOYER_SA }}
-          GCP_VM_NAME: ${{ vars.GCP_VM_NAME }}
-          GCP_VM_ZONE: ${{ vars.GCP_VM_ZONE }}
-        run: |
-          missing=""
-          for name in GCP_WIF_PROVIDER GCP_DEPLOYER_SA GCP_VM_NAME GCP_VM_ZONE; do
-            [ -n "${!name}" ] || missing="$missing $name"
-          done
-          if [ -n "$missing" ]; then
-            echo "::error::Repository variable(s) not set:$missing. Add them under Settings -> Secrets and variables -> Actions -> Variables (values: terraform output github_deploy_variables), then re-run this job."
-            exit 1
-          fi
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Authenticate to Google Cloud (Workload Identity Federation)
-        id: auth
-        uses: google-github-actions/auth@v3
-        with:
-          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOYER_SA }}
-
-      - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
-
       - name: Roll the API container to this commit's image
-        env:
-          IMAGE: ${{ env.IMAGE_NAME }}:${{ github.sha }}
-          VM: ${{ vars.GCP_VM_NAME }}
-          ZONE: ${{ vars.GCP_VM_ZONE }}
-          PROJECT: ${{ steps.auth.outputs.project_id }}
-        run: |
-          set -euo pipefail
-          key="$RUNNER_TEMP/deploy_key"
-          ssh-keygen -q -t ed25519 -N '' -C github-actions-deploy -f "$key"
-          # Throwaway key on the deployer's own OS Login profile; it expires on its own.
-          user="$(gcloud compute os-login ssh-keys add --key-file="$key.pub" --ttl=15m \
-            --project="$PROJECT" --format='value(loginProfile.posixAccounts[0].username)')"
-          # IAP authenticates the tunnel to this exact instance, so first-use host key
-          # acceptance into a throwaway known_hosts file is safe here.
-          ssh -i "$key" \
-            -o ProxyCommand="gcloud compute start-iap-tunnel $VM 22 --listen-on-stdin --zone=$ZONE --project=$PROJECT --verbosity=warning" \
-            -o StrictHostKeyChecking=accept-new \
-            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
-            -o ServerAliveInterval=15 \
-            "$user@$VM" "sudo bash -s -- '$IMAGE'" < .github/scripts/deploy-api.sh
+        uses: ./.github/actions/run-on-vm
+        with:
+          gcp-wif-provider: ${{ vars.GCP_WIF_PROVIDER }}
+          gcp-deployer-sa: ${{ vars.GCP_DEPLOYER_SA }}
+          gcp-vm-name: ${{ vars.GCP_VM_NAME }}
+          gcp-vm-zone: ${{ vars.GCP_VM_ZONE }}
+          script: .github/scripts/deploy-api.sh
+          args: ${{ env.IMAGE_NAME }}:${{ github.sha }}

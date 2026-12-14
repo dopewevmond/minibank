@@ -38,8 +38,10 @@ public sealed class TransferEndToEndAndConcurrencyTests : IAsyncLifetime
             MiniBankContainersFixture.DemoAdminPassword);
         MiniBankContainersFixture.SetBearerToken(_client, adminToken.AccessToken);
 
-        // Wait briefly for hosted consumers to register durable topic subscriptions
-        await Task.Delay(TimeSpan.FromSeconds(1));
+        // Transfer events go to a topic, which only delivers to subscriptions that already exist.
+        // Each test's host subscribes under a new client ID, so wait until it has (readiness
+        // includes the durable subscriptions) instead of guessing with a fixed delay.
+        await MiniBankContainersFixture.WaitUntilReadyAsync(_client, TimeSpan.FromSeconds(30));
     }
 
     public async Task DisposeAsync()
