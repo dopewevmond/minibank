@@ -154,6 +154,10 @@ try
         ResponseWriter = WriteHealthResponseAsync
     });
 
+    // Which build is serving traffic; the deploy job checks the commit after each rollout.
+    var buildInfo = BuildInfo.FromAssembly(typeof(Program).Assembly);
+    app.MapGet("/version", () => Results.Ok(buildInfo));
+
     await app.RunAsync();
 }
 catch (Exception ex) when (ex is not HostAbortedException)

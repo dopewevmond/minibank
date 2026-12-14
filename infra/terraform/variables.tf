@@ -82,12 +82,26 @@ variable "demo_customer_password" {
   description = "Password for the demo Customer login account."
   type        = string
   sensitive   = true
+
+  # The VM's .env single-quotes every value (so `$`, `#` and spaces stay literal), and Docker
+  # Compose has no escape for a quote inside single quotes.
+  validation {
+    condition     = !strcontains(var.demo_customer_password, "'") && !strcontains(var.demo_customer_password, "\n")
+    error_message = "demo_customer_password must not contain a single quote (') or a newline."
+  }
 }
 
 variable "demo_admin_password" {
   description = "Password for the demo Admin login account."
   type        = string
   sensitive   = true
+
+  # The VM's .env single-quotes every value (so `$`, `#` and spaces stay literal), and Docker
+  # Compose has no escape for a quote inside single quotes.
+  validation {
+    condition     = !strcontains(var.demo_admin_password, "'") && !strcontains(var.demo_admin_password, "\n")
+    error_message = "demo_admin_password must not contain a single quote (') or a newline."
+  }
 }
 
 variable "enable_open_api" {

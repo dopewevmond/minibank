@@ -9,11 +9,15 @@ COPY src/MiniBank.Api/MiniBank.Api.csproj src/MiniBank.Api/
 RUN dotnet restore src/MiniBank.Api/MiniBank.Api.csproj
 
 COPY src/MiniBank.Api/ src/MiniBank.Api/
+# Commit the image is built from, served by GET /version (CI passes github.sha). Declared here,
+# after restore, so a new commit only invalidates the publish layer.
+ARG GIT_SHA=""
 RUN dotnet publish src/MiniBank.Api/MiniBank.Api.csproj \
     -c Release \
     -o /app/publish \
     --no-restore \
-    /p:UseAppHost=false
+    /p:UseAppHost=false \
+    "/p:SourceRevisionId=${GIT_SHA}"
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
