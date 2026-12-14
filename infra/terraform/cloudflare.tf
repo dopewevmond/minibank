@@ -31,7 +31,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "minibank" {
 
 resource "cloudflare_dns_record" "minibank_api" {
   zone_id = var.cloudflare_zone_id
-  name    = var.api_subdomain
+  name    = local.api_hostname # fully qualified; Cloudflare stores the FQDN, so a relative name drifts
   type    = "CNAME"
   content = "${cloudflare_zero_trust_tunnel_cloudflared.minibank.id}.cfargotunnel.com"
   ttl     = 1

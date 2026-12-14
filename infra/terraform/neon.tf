@@ -2,7 +2,10 @@ resource "neon_project" "minibank" {
   name       = "${var.project_name}-pg16"
   pg_version = 16
   region_id  = var.neon_region_id
-  org_id     = var.neon_org_id != "" ? var.neon_org_id : null
+
+  # Provider default is 86400 (24h); the Neon Free plan caps point-in-time restore history at 6h.
+  history_retention_seconds = 21600
+  org_id                    = var.neon_org_id != "" ? var.neon_org_id : null
 
   branch {
     name          = "main"
