@@ -83,23 +83,24 @@ resource "google_compute_instance" "minibank" {
     block-project-ssh-keys = "true"
   }
 
+  # Contains no secrets: the script fetches them from Secret Manager at boot (see secrets.tf).
   metadata_startup_script = templatefile("${path.module}/templates/startup.sh.tftpl", {
-    docker_compose_prod     = file("${path.module}/../../docker-compose.prod.yml")
-    artemis_broker_xml      = file("${path.module}/../../artemis/broker.xml")
-    minibank_image          = var.minibank_image
-    neon_connection_string  = local.neon_npgsql_connection_string
-    artemis_password        = random_password.artemis_password.result
-    jwt_signing_key         = random_password.jwt_signing_key.result
-    demo_customer_password  = var.demo_customer_password
-    demo_admin_password     = var.demo_admin_password
-    cloudflare_tunnel_token = data.cloudflare_zero_trust_tunnel_cloudflared_token.minibank.token
-    openapi_enabled         = tostring(var.enable_open_api)
-    database_auto_migrate   = tostring(var.enable_auto_migrate)
-    database_seed_demo_data = tostring(var.enable_demo_seeding)
+    docker_compose_prod = file("${path.module}/../../docker-compose.prod.yml")
+    artemis_broker_xml  = file("${path.module}/../../artemis/broker.xml")
+    gcp_project_id      = var.gcp_project_id
+    env_secret_id       = google_secret_manager_secret.minibank_env.secret_id
   })
 
+  # cloud-platform scope lets the VM call Secret Manager; what it can actually do is
+  # limited by IAM to secretAccessor on the single runtime secret.
   service_account {
     email  = google_service_account.minibank_vm.email
-    scopes = ["https://www.googleapis.com/auth/logging.write"]
+    scopes = ["https://www.googleapis.com/auth/cloud-platform"]
   }
+
+  # The secret value and the VM's access grant must exist before the first boot fetches them.
+  depends_on = [
+    google_secret_manager_secret_version.minibank_env,
+    google_secret_manager_secret_iam_member.minibank_vm_env_access,
+  ]
 }

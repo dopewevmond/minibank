@@ -35,28 +35,47 @@ cat <<'EOF_COMPOSE' > /opt/minibank/docker-compose.prod.yml
 ${docker_compose_prod}
 EOF_COMPOSE
 
+# 4. Fetch runtime secrets from GCP Secret Manager using this VM's own service account
+#    identity (metadata-server token). No secret values pass through instance metadata.
+#    Retries while the secretAccessor IAM grant propagates after a fresh apply.
+fetch_env() {
+python3 - "${gcp_project_id}" "${env_secret_id}" <<'EOF_PY'
+import base64, json, sys, urllib.request
+
+project, secret = sys.argv[1], sys.argv[2]
+token_req = urllib.request.Request(
+    "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+    headers={"Metadata-Flavor": "Google"},
+)
+token = json.load(urllib.request.urlopen(token_req, timeout=10))["access_token"]
+secret_req = urllib.request.Request(
+    "https://secretmanager.googleapis.com/v1/projects/" + project + "/secrets/" + secret + "/versions/latest:access",
+    headers={"Authorization": "Bearer " + token},
+)
+data = json.load(urllib.request.urlopen(secret_req, timeout=10))["payload"]["data"]
+sys.stdout.write(base64.b64decode(data).decode("utf-8"))
+EOF_PY
+}
+
 umask 077
-cat <<'EOF_ENV' > /opt/minibank/.env
-MINIBANK_IMAGE=${minibank_image}
-NEON_CONNECTION_STRING=${neon_connection_string}
-ARTEMIS_USER=artemis
-ARTEMIS_PASSWORD=${artemis_password}
-JWT_ISSUER=MiniBank
-JWT_AUDIENCE=MiniBank.Api
-JWT_SIGNING_KEY=${jwt_signing_key}
-JWT_EXPIRY_MINUTES=60
-DEMO_CUSTOMER_EMAIL=customer@minibank.local
-DEMO_CUSTOMER_PASSWORD=${demo_customer_password}
-DEMO_ADMIN_EMAIL=admin@minibank.local
-DEMO_ADMIN_PASSWORD=${demo_admin_password}
-CLOUDFLARE_TUNNEL_TOKEN=${cloudflare_tunnel_token}
-OPENAPI_ENABLED=${openapi_enabled}
-DATABASE_AUTO_MIGRATE=${database_auto_migrate}
-DATABASE_SEED_DEMO_DATA=${database_seed_demo_data}
-EOF_ENV
+fetched=false
+for attempt in $(seq 1 30); do
+  if fetch_env > /opt/minibank/.env.tmp && [ -s /opt/minibank/.env.tmp ]; then
+    mv /opt/minibank/.env.tmp /opt/minibank/.env
+    fetched=true
+    break
+  fi
+  echo "Secret Manager fetch attempt $attempt/30 failed; retrying in 10s" >&2
+  sleep 10
+done
+rm -f /opt/minibank/.env.tmp
+if [ "$fetched" != true ]; then
+  echo "Could not fetch runtime secrets from Secret Manager; not starting the stack" >&2
+  exit 1
+fi
 chmod 600 /opt/minibank/.env
 
-# 4. Pull images and start Artemis + MiniBank API + Cloudflare Tunnel
+# 5. Pull images and start Artemis + MiniBank API + Cloudflare Tunnel
 cd /opt/minibank
 docker compose -f docker-compose.prod.yml pull
 docker compose -f docker-compose.prod.yml up -d
