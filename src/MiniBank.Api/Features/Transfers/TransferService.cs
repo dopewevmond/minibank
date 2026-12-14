@@ -309,19 +309,22 @@ public sealed class TransferService : ITransferService, ITransferExecutionServic
         var sourceId = transfer.SourceAccountId.Value;
         var targetId = transfer.TargetAccountId.Value;
 
-        // Lock both accounts in deterministic ascending UUID string order to prevent deadlocks
+        // Lock both accounts in deterministic ascending UUID string order to prevent deadlocks between processors.
+        // FOR NO KEY UPDATE (not FOR UPDATE): we only change balances, and it doesn't conflict with the
+        // FOR KEY SHARE locks Postgres takes for foreign-key checks when new transfers are inserted
+        // concurrently. FOR UPDATE does, and deadlocked against those inserts (40P01 -> HTTP 500).
         var (firstId, secondId) = string.CompareOrdinal(sourceId.ToString("D"), targetId.ToString("D")) <= 0
             ? (sourceId, targetId)
             : (targetId, sourceId);
 
         var firstAccount = await _dbContext.Accounts
-            .FromSqlInterpolated($"SELECT * FROM accounts WHERE id = {firstId} FOR UPDATE")
+            .FromSqlInterpolated($"SELECT * FROM accounts WHERE id = {firstId} FOR NO KEY UPDATE")
             .SingleOrDefaultAsync(cancellationToken);
 
         Account? secondAccount = firstId == secondId
             ? firstAccount
             : await _dbContext.Accounts
-                .FromSqlInterpolated($"SELECT * FROM accounts WHERE id = {secondId} FOR UPDATE")
+                .FromSqlInterpolated($"SELECT * FROM accounts WHERE id = {secondId} FOR NO KEY UPDATE")
                 .SingleOrDefaultAsync(cancellationToken);
 
         var sourceAccount = firstId == sourceId ? firstAccount : secondAccount;
