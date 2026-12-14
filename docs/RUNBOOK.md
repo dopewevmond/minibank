@@ -93,7 +93,7 @@ Secrets for local dev (`dde / dev`) and production Terraform (`dde / prd`) are m
 ### Runtime Secrets on the VM (GCP Secret Manager)
 The VM's startup script contains no secrets. Terraform renders the runtime `.env` (Neon connection string, Artemis password, JWT signing key, demo passwords, Cloudflare tunnel token) into the Secret Manager secret `minibank-runtime-env` ([secrets.tf](../infra/terraform/secrets.tf)). Only the VM's service account (`minibank-vm-sa`) has `secretAccessor` on it. At boot the VM gets a token from its metadata server, fetches the secret, and writes `/opt/minibank/.env` (mode `600`).
 
-Prerequisites: the **Secret Manager API** is enabled, and the Terraform service account has **Secret Manager Admin**.
+Prerequisites: the **Secret Manager API** is enabled, and the Terraform service account has **Secret Manager Admin** (plus the roles listed under *Automatic API Deploys* below).
 
 After an apply that changes a secret, the running containers keep the old values until the VM fetches again. Re-run the startup script (or reboot the VM):
 ```bash
@@ -101,6 +101,22 @@ $(terraform output -raw iap_ssh_command) -- "sudo google_metadata_script_runner 
 ```
 
 The values are still stored (marked sensitive) in Terraform state, because Terraform generates them, so keep the Neon state bucket credentials restricted.
+
+### Automatic API Deploys (CI → VM over IAP SSH)
+Every push to `main` that rebuilds the image ends with the **Deploy API to VM** job in [ci.yml](../.github/workflows/ci.yml). It SSHes in through IAP and runs [.github/scripts/deploy-api.sh](../.github/scripts/deploy-api.sh). The script swaps only the `api` container to the image tagged with that commit's SHA, then waits up to 3 minutes for `/health/ready`. If the new image never becomes ready, it puts the previous image back and the job fails. Artemis and cloudflared keep running throughout. CI logs are public, so the job prints no container logs; SSH in to read them.
+
+The job authenticates without any stored key. GitHub's OIDC token is exchanged through Workload Identity Federation for the `minibank-deployer` service account ([deploy.tf](../infra/terraform/deploy.tf)). Only `ci.yml` running on `main` of this repository can use it. The account can only do OS Login (with sudo) and IAP tunnelling to `minibank-vm`. Each run adds a throwaway SSH key to its OS Login profile that expires after 15 minutes.
+
+One-time setup:
+1. Enable the **Security Token Service API** (`sts.googleapis.com`).
+2. Grant the Terraform service account **IAM Workload Identity Pool Admin** and **IAP Policy Admin**.
+3. After the apply that creates these resources, set the repository variables it prints (none are secret):
+   ```bash
+   terraform output -raw github_deploy_variables | bash
+   ```
+   Until `GCP_WIF_PROVIDER` is set, the deploy job is skipped.
+
+The VM's `.env` keeps `MINIBANK_IMAGE=...:latest`, so a reboot starts the newest image published from `main`.
 
 ### Accessing the Deployed VM & Private Artemis Console
 No public inbound ports are opened on GCP. Use Google IAP SSH (exact commands printed by `terraform output`):
@@ -112,5 +128,10 @@ $(terraform output -raw iap_ssh_command) -- "sudo docker compose -f /opt/miniban
 $(terraform output -raw artemis_console_tunnel_command)
 ```
 
-### Pull Request Plans
-Opening a PR touching `infra/terraform/**`, `docker-compose.prod.yml`, or `artemis/broker.xml` automatically runs [.github/workflows/terraform.yml](../.github/workflows/terraform.yml) (`fmt`, `init`, `validate`, Trivy IaC scan, `terraform plan`) and posts a sticky plan summary comment on the PR. Applies run manually via **Actions → Terraform Plan & Security Check → Run workflow (`apply`)**.
+### Pull Request Plans and Applies
+Opening a PR touching `infra/terraform/**`, `docker-compose.prod.yml`, or `artemis/broker.xml` automatically runs [.github/workflows/terraform.yml](../.github/workflows/terraform.yml) (`fmt`, `init`, `validate`, Trivy IaC scan, `terraform plan`) and posts a sticky plan summary comment on the PR.
+
+Merging such a PR into `main` re-plans and **applies automatically**, as long as the plan only creates or updates resources. If it would delete or replace anything (for example a Neon project, which holds the database, or the VM, which means downtime), the run fails with the affected addresses instead of applying. Review the plan, then apply it manually via **Actions → Terraform Plan & Security Check → Run workflow** on `main` with action `apply`. That manual run applies whatever its fresh plan contains.
+
+### Which CI jobs run
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) always runs the Semgrep and Trivy filesystem scans. The .NET build/test and the Docker image build/publish are skipped when a change only touches `docs/`, Markdown files, `infra/`, `docker-compose.prod.yml` or the Terraform workflow; skipped jobs count as passed for required checks. A new push to a PR cancels that PR's in-flight run.

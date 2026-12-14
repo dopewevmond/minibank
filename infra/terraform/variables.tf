@@ -108,6 +108,21 @@ variable "enable_demo_seeding" {
   default     = true
 }
 
+variable "github_repository" {
+  description = "GitHub repository (owner/name) whose CI workflow may deploy to the VM. CI sets it from GITHUB_REPOSITORY."
+  type        = string
+}
+
+variable "github_repository_id" {
+  description = "Numeric GitHub repository ID (rename-proof) checked by Workload Identity Federation. CI sets it from GITHUB_REPOSITORY_ID."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_repository_id))
+    error_message = "github_repository_id must be the numeric repository ID, not the owner/name."
+  }
+}
+
 locals {
   gcp_zone     = "${var.gcp_region}-${var.gcp_zone_suffix}"
   api_hostname = "${var.api_subdomain}.${var.domain_name}"
