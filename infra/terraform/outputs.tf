@@ -48,3 +48,8 @@ output "artemis_console_tunnel_command" {
   description = "Command to port-forward the private ActiveMQ Artemis DLQ console to http://localhost:8161/console."
   value       = "gcloud compute ssh ${google_compute_instance.minibank.name} --zone=${local.gcp_zone} --project=${var.gcp_project_id} --tunnel-through-iap -- -L 8161:127.0.0.1:8161"
 }
+
+output "runtime_env_secret" {
+  description = "Secret Manager secret holding the VM's runtime .env (fetched by the VM at boot)."
+  value       = google_secret_manager_secret.minibank_env.id
+}

@@ -90,6 +90,18 @@ Secrets for local dev (`dde / dev`) and production Terraform (`dde / prd`) are m
    '
    ```
 
+### Runtime Secrets on the VM (GCP Secret Manager)
+The VM's startup script contains no secrets. Terraform renders the runtime `.env` (Neon connection string, Artemis password, JWT signing key, demo passwords, Cloudflare tunnel token) into the Secret Manager secret `minibank-runtime-env` ([secrets.tf](../infra/terraform/secrets.tf)). Only the VM's service account (`minibank-vm-sa`) has `secretAccessor` on it. At boot the VM gets a token from its metadata server, fetches the secret, and writes `/opt/minibank/.env` (mode `600`).
+
+Prerequisites: the **Secret Manager API** is enabled, and the Terraform service account has **Secret Manager Admin**.
+
+After an apply that changes a secret, the running containers keep the old values until the VM fetches again. Re-run the startup script (or reboot the VM):
+```bash
+$(terraform output -raw iap_ssh_command) -- "sudo google_metadata_script_runner startup"
+```
+
+The values are still stored (marked sensitive) in Terraform state, because Terraform generates them, so keep the Neon state bucket credentials restricted.
+
 ### Accessing the Deployed VM & Private Artemis Console
 No public inbound ports are opened on GCP. Use Google IAP SSH (exact commands printed by `terraform output`):
 ```bash
